@@ -79,10 +79,10 @@ function detailTexture() {
 }
 
 const COL = {
-  low: new THREE.Color(0x3a3340), mid: new THREE.Color(0x56525c), high: new THREE.Color(0x8a8079),
-  cliff: new THREE.Color(0x3b3430), cliff2: new THREE.Color(0x5e5048), mountain: new THREE.Color(0x4a4340), peak: new THREE.Color(0x9a8f8a),
-  forest: new THREE.Color(0x1f3d3c), forest2: new THREE.Color(0x3a2350), industrial: new THREE.Color(0x3d4148), industrial2: new THREE.Color(0x5a5a52),
-  crystal: new THREE.Color(0x2f4560), ramp: new THREE.Color(0x6e6560), dust: new THREE.Color(0x7a6a58),
+  low: new THREE.Color(0x5c5049), mid: new THREE.Color(0x726c62), high: new THREE.Color(0x9e8f7c),
+  cliff: new THREE.Color(0x4a3c34), cliff2: new THREE.Color(0x7a6656), mountain: new THREE.Color(0x5a504a), peak: new THREE.Color(0xb3a79c),
+  forest: new THREE.Color(0x2e5e50), forest2: new THREE.Color(0x4c3874), industrial: new THREE.Color(0x515861), industrial2: new THREE.Color(0x6e6c62),
+  crystal: new THREE.Color(0x40628c), ramp: new THREE.Color(0x8c8072), dust: new THREE.Color(0x9c805e), rust: new THREE.Color(0x7c5242), slate: new THREE.Color(0x4c5866),
 };
 
 export function buildTerrain(map) {
@@ -116,6 +116,8 @@ export function buildTerrain(map) {
     } else {
       c.copy(lv === 0 ? COL.low : lv === 1 ? COL.mid : COL.high);
       c.lerp(COL.dust, n * 0.35);
+      const big = fbm(x * 0.025, z * 0.025, 21, 2);
+      if (big > 0.55) c.lerp(COL.rust, (big - 0.55) * 1.4); else if (big < 0.42) c.lerp(COL.slate, (0.42 - big) * 1.6);
       if (bi === 1) c.lerp(n2 > 0.5 ? COL.forest : COL.forest2, 0.65);
       else if (bi === 2) c.lerp(((Math.floor(x / 4) + Math.floor(z / 4)) % 2) ? COL.industrial : COL.industrial2, 0.6);
       else if (bi === 3) c.lerp(COL.crystal, 0.45 + n2 * 0.2);

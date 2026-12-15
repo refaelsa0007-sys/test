@@ -22,7 +22,7 @@ export class GameRenderer {
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'high' ? 2 : 1.25));
     r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.2;
     r.shadowMap.enabled = settings.quality !== 'low'; r.shadowMap.type = THREE.PCFShadowMap;
     initMaterials();
     this.scene = new THREE.Scene();
@@ -30,7 +30,7 @@ export class GameRenderer {
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.5, 2000);
     this.cam = { x: 40, z: 40, dist: 42, tdist: 42, pitch: 0.98, yaw: 0 };
     // lights
-    this.hemi = new THREE.HemisphereLight(0x9fb6ff, 0x3a2a22, 0.9);
+    this.hemi = new THREE.HemisphereLight(0xa8bcff, 0x4a3a30, 1.25);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffe2c0, 2.6);
     this.sun.castShadow = true;
