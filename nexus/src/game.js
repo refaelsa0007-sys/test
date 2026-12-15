@@ -1,5 +1,6 @@
 // Game session controller: owns the World, drives the fixed-step loop, translates mouse/keyboard
 // input into world commands, manages selection, control groups, targeting & placement modes.
+import { store } from './storage.js';
 import { World, TICK } from './sim/world.js';
 import { ABILITIES, upgradeCost } from './data/index.js';
 import * as Build from './sim/construction.js';
@@ -100,8 +101,8 @@ export class Game {
     this.ended = true;
     this.audio.ui(win ? 'victory' : 'defeat');
     if (win && this.cfg.campaign !== undefined) {
-      const prog = Number(localStorage.getItem('nexus_campaign') || 0);
-      localStorage.setItem('nexus_campaign', Math.max(prog, this.cfg.campaign + 1));
+      const prog = Number(store.get('nexus_campaign') || 0);
+      store.set('nexus_campaign', Math.max(prog, this.cfg.campaign + 1));
     }
     setTimeout(() => this.hud.showEnd(win), 1200);
   }

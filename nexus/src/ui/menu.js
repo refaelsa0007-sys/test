@@ -1,4 +1,5 @@
 // Front-end menus: main menu (over a live AI-vs-AI battle), game setup, campaign, load, settings, codex.
+import { store } from '../storage.js';
 import { FACTIONS, FACTION_IDS, PLAYER_COLORS } from '../data/index.js';
 import { MAPS, GameMap } from '../sim/map.js';
 import { MODES, CAMPAIGN } from '../sim/modes.js';
@@ -151,7 +152,7 @@ export class Menu {
 
   campaign() {
     const box = this.screen('Campaign', 'The war for the Exotic Rifts. Complete each mission to unlock the next.');
-    const prog = Number(localStorage.getItem('nexus_campaign') || 0);
+    const prog = Number(store.get('nexus_campaign') || 0);
     CAMPAIGN.forEach((c, i) => {
       const locked = i > prog;
       const d = h('div', 'mission' + (locked ? ' locked' : ''));
@@ -163,7 +164,7 @@ export class Menu {
     });
     const f = h('div', 'footer-btns'); f.innerHTML = '<button class="btn">Back</button><button class="btn small" title="Unlock all missions">Unlock all</button>';
     f.children[0].onclick = () => { this.click(); this.main(); };
-    f.children[1].onclick = () => { localStorage.setItem('nexus_campaign', '3'); this.campaign(); };
+    f.children[1].onclick = () => { store.set('nexus_campaign', '3'); this.campaign(); };
     box.appendChild(f); this.wire(box);
   }
 

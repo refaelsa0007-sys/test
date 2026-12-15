@@ -1,4 +1,5 @@
 // Application entry: settings, renderer, audio, menu with live background battle, game sessions.
+import { store } from './storage.js';
 import { GameRenderer } from './render/renderer.js';
 import { AudioEngine } from './audio/audio.js';
 import { World, TICK } from './sim/world.js';
@@ -11,7 +12,7 @@ const DEFAULTS = { master: 0.8, music: 0.5, sfx: 0.8, scroll: 1, quality: 'mediu
 class App {
   constructor() {
     let saved = {};
-    try { saved = JSON.parse(localStorage.getItem('nexus_settings') || '{}'); } catch { /* ignore */ }
+    try { saved = JSON.parse(store.get('nexus_settings') || '{}'); } catch { /* ignore */ }
     this.settings = { ...DEFAULTS, ...saved };
     const q = new URLSearchParams(location.search);
     if (q.get('quality')) this.settings.quality = q.get('quality');
@@ -38,7 +39,7 @@ class App {
     el.querySelector('.ld-msg').textContent = msg; el.querySelector('.ld-bar i').style.width = (p * 100) + '%';
   }
   saveSettings() {
-    localStorage.setItem('nexus_settings', JSON.stringify(this.settings));
+    store.set('nexus_settings', JSON.stringify(this.settings));
     this.audio.applyVolumes();
     this.renderer.applySettings(this.settings);
   }

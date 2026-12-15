@@ -1,5 +1,6 @@
 // Save / load: the map is regenerated deterministically from its key, everything mutable
 // (entities, players, fog memory, biomass, effects, projectiles, RNG state, mode state) is serialised.
+import { store } from './storage.js';
 import { World } from './sim/world.js';
 import { getDef, FACTIONS } from './data/index.js';
 import { AIPlayer } from './sim/ai.js';
@@ -50,17 +51,17 @@ export function deserialize(json) {
   return { world: w, meta: S.meta };
 }
 
-export function listSaves() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } }
+export function listSaves() { try { return JSON.parse(store.get(KEY) || '[]'); } catch { return []; } }
 export function saveGame(w, meta, name) {
   const data = serialize(w, meta);
   const list = listSaves().filter(s => s.name !== name);
   list.unshift({ name, date: Date.now(), time: w.time, desc: meta.desc, size: data.length });
   try {
-    localStorage.setItem('nexus_save_' + name, data);
-    localStorage.setItem(KEY, JSON.stringify(list.slice(0, 8)));
-    for (const s of list.slice(8)) localStorage.removeItem('nexus_save_' + s.name);
+    store.set('nexus_save_' + name, data);
+    store.set(KEY, JSON.stringify(list.slice(0, 8)));
+    for (const s of list.slice(8)) store.remove('nexus_save_' + s.name);
     return true;
   } catch (err) { console.warn('save failed', err); return false; }
 }
-export function loadGame(name) { const d = localStorage.getItem('nexus_save_' + name); return d ? deserialize(d) : null; }
-export function deleteSave(name) { localStorage.removeItem('nexus_save_' + name); localStorage.setItem(KEY, JSON.stringify(listSaves().filter(s => s.name !== name))); }
+export function loadGame(name) { const d = store.get('nexus_save_' + name); return d ? deserialize(d) : null; }
+export function deleteSave(name) { store.remove('nexus_save_' + name); store.set(KEY, JSON.stringify(listSaves().filter(s => s.name !== name))); }
