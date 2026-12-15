@@ -1,0 +1,19 @@
+{
+  "name": "nexus-galactic-ascension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NEXUS: Galactic Ascension - a browser real-time strategy game (Three.js)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node tests/sim-test.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  }
+}
