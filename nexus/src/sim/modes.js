@@ -9,26 +9,10 @@ export const MODES = {
   skirmish: { name: 'Skirmish', desc: 'Battle 1-3 AI opponents. Destroy every enemy structure to win.' },
   survival: { name: 'Survival', desc: 'Hold your fortress against 15 escalating assault waves.' },
   sandbox: { name: 'Sandbox', desc: 'Unlimited resources, instant-build toggle and a passive opponent. Experiment freely.' },
-  campaign: { name: 'Campaign', desc: 'A short story campaign across all three factions.' },
+  campaign: { name: 'Campaign', desc: 'An eight-chapter story campaign across all six peoples.' },
 };
 
-export const CAMPAIGN = [
-  {
-    id: 'c1', title: 'First Landfall', faction: 'dominion', map: 'rifts', opponents: [{ faction: 'veyr', ai: 'easy' }],
-    briefing: 'Commander, the Iron Dominion has made landfall on Kharos IV. A Veyr infestation has taken root on the far plateau. Establish a forward base, secure the plasma vents and burn the hive out before it spreads.',
-    objective: 'Destroy all Veyr structures.',
-  },
-  {
-    id: 'c2', title: 'The Swarm Endures', faction: 'veyr', map: 'crucible', survival: true, waves: 8,
-    briefing: 'The Collective awakens. Ascendancy war-fleets descend upon our nesting grounds. Spread biomass, multiply, and endure their assault until the Ascendancy relents.',
-    objective: 'Survive 8 assault waves.',
-  },
-  {
-    id: 'c3', title: 'Ascension', faction: 'astral', map: 'expanse', opponents: [{ faction: 'dominion', ai: 'normal' }, { faction: 'veyr', ai: 'normal' }],
-    briefing: 'Both the Dominion and the Veyr now threaten the Exotic Rifts at the heart of the Expanse. The Ascendancy will tolerate neither. Harness the rifts, summon the ancient flagships and cleanse this world.',
-    objective: 'Destroy all enemy structures.',
-  },
-];
+export { CAMPAIGN } from '../data/story.js';
 
 export function setupMode(w, opts) {
   const map = w.map;
@@ -137,7 +121,7 @@ const WAVE_POOLS = {
 
 function spawnWave(w, horde, n) {
   const S = w.map.w;
-  const pool = WAVE_POOLS[horde.faction].filter(([, min]) => min <= n);
+  const pool = (horde.F.ai?.waves || WAVE_POOLS[horde.faction]).filter(([, min]) => min <= n);
   let budget = 6 + n * n * 0.9 + n * 4;
   const side = Math.floor(w.rng() * 4);
   const edge = (t) => [[8 + t * (S - 16), 8], [S - 8, 8 + t * (S - 16)], [8 + t * (S - 16), S - 8], [8, 8 + t * (S - 16)]][side];

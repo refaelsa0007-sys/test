@@ -4,10 +4,13 @@ import { RES_ICON, icon, upgradeIcon } from './icons.js';
 import { RANK_NAMES, weaponsOf, speedOf } from '../sim/units.js';
 import { upgradeCost } from '../data/index.js';
 import { saveGame } from '../save.js';
-import { MODES } from '../sim/modes.js';
+import { MODES, CAMPAIGN } from '../sim/modes.js';
+import { CHARACTERS } from '../data/story.js';
 
 const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 const fmtT = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const RES_COL = { m: '#6cc8ff', p: '#5dff6a', e: '#d58aff' };
+const costShort = c => ['m', 'p', 'e'].filter(k => c && c[k]).map(k => `<i style="color:${RES_COL[k]}">${c[k]}</i>`).join('<i style="opacity:.5">·</i>');
 const costHtml = c => {
   if (!c) return '';
   const p = [];
@@ -28,7 +31,8 @@ export class HUD {
     const R = this.root = h('div'); R.id = 'hud';
     R.innerHTML = `
       <div class="topleft pe"><div class="panel clock" id="h-clock">0:00</div><div class="panel speed pe" id="h-speed" title="Game speed (+/-)">x1</div>
-        <button class="btn small pe" id="h-menu">Menu (F10)</button><button class="btn small pe" id="h-tech">Tech (F3)</button><button class="btn small pe" id="h-help">Help (F9)</button></div>
+        <button class="btn small pe" id="h-menu">Menu (F10)</button><button class="btn small pe" id="h-tech">Tech (F3)</button><button class="btn small pe" id="h-help">Help (F9)</button>
+        <button class="btn small pe" id="h-follow" title="Camera follows the selected units (F)">⌖ Follow</button><button class="btn small pe" id="h-home" title="Jump to your main base (Backspace)">⌂ Base</button></div>
       <div class="topbar pe">
         <div class="panel res" id="r-m">${RES_ICON.m}<span>0</span></div>
         <div class="panel res" id="r-p">${RES_ICON.p}<span>0</span></div>
@@ -36,6 +40,10 @@ export class HUD {
         <div class="panel res" id="r-s">${RES_ICON.s}<span>0/0</span></div>
       </div>
       <div class="msgs" id="h-msgs"></div>
+      <div class="comms pe" id="h-comms" style="display:none"></div>
+      <div class="actlog" id="h-log"></div>
+      <div class="panel prod pe" id="h-prod" style="display:none"></div>
+      <div class="respop" id="h-respop"></div>
       <div class="alertflash" id="h-flash"></div>
       <div class="selbox" id="h-box" style="display:none"></div>
       <div class="panel idle-btn pe" id="h-idle" style="display:none"></div>
@@ -66,6 +74,10 @@ export class HUD {
     this.$('h-help').onclick = () => this.toggleHelp();
     this.$('h-speed').onclick = () => { const s = [0.5, 1, 1.5, 2]; g.speed = s[(s.indexOf(g.speed) + 1) % s.length] || 1; };
     this.$('h-idle').onclick = () => g.selectIdleWorker();
+    this.$('h-follow').onclick = () => g.toggleFollow();
+    this.$('h-home').onclick = () => g.jumpHome();
+    this.$('h-comms').onclick = () => this.skipComms();
+    this.logs = []; this.comms = []; this.commCur = null;
     // minimap input
     const mmPos = e => { const r = this.mm.getBoundingClientRect(); const S = w.map.w; return { x: (e.clientX - r.left) / r.width * S, z: (e.clientY - r.top) / r.height * S }; };
     this.mm.addEventListener('contextmenu', e => e.preventDefault());
@@ -88,7 +100,7 @@ export class HUD {
     if (this._mmMove) { window.removeEventListener('mousemove', this._mmMove); window.removeEventListener('mouseup', this._mmUp); }
     if (this._sbKey) { window.removeEventListener('keydown', this._sbKey); this._sbKey = null; }
     this.pauseEl = this.endEl = this.helpEl = this.techEl = this.subEl = null; this.techOpen = false;
-    this.overUI = false; this.msgs = []; this.pings = [];
+    this.overUI = false; this.msgs = []; this.pings = []; this.logs = []; this.comms = []; this.commCur = null;
     this.g.r.renderPortrait(null);
   }
 
@@ -113,10 +125,12 @@ export class HUD {
     this.slow = (this.slow || 0) + dt;
     if (this.slow > 0.1) {
       this.slow = 0;
-      this.updateCard(); this.updateSel(); this.updateGroups(); this.updateIdle();
+      this.updateCard(); this.updateSel(); this.updateGroups(); this.updateIdle(); this.updateProd(); this.renderLog();
+      this.$('h-follow').classList.toggle('primary', !!g.follow);
       if (this.techOpen) this.renderTech();
     }
     this.updateTip();
+    this.updateComms(dt);
     this.drawMinimap(dt);
     // portrait
     const pr = this.portraitEl;
@@ -132,6 +146,79 @@ export class HUD {
     if (kind === 'alert') this.flashT = this.t + 0.4;
   }
   ping(x, z, col = '#ff3020') { this.pings.push({ x, z, t: 0, col }); }
+
+  // ------------------------------------------------------------ action feedback
+  // Activity log: every purchase / completion appears here with its icon.
+  log(text, kind = 'buy', img = null) {
+    this.logs.push({ text, kind, img, t: this.t });
+    if (this.logs.length > 7) this.logs.shift();
+    this.logDirty = true;
+  }
+  renderLog() {
+    const el = this.$('h-log'); if (!el) return;
+    const before = this.logs.length;
+    this.logs = this.logs.filter(l => this.t - l.t < 9);
+    if (!this.logDirty && before === this.logs.length) { for (const d of el.children) d.style.opacity = Math.max(0, Math.min(1, (9 - (this.t - +d.dataset.t)) / 2)); return; }
+    this.logDirty = false;
+    el.innerHTML = this.logs.map(l => `<div class="lg ${l.kind}" data-t="${l.t}">${l.img ? (l.img.startsWith('<svg') ? l.img.replace('<svg', '<svg width="22" height="22"') : `<img src="${l.img}">`) : ''}<span>${l.text}</span></div>`).join('');
+  }
+  // Floating +/- numbers under the resource bar.
+  resPop(res, amount) {
+    const box = this.$('h-respop'), src = this.$('r-' + res); if (!box || !src || !amount) return;
+    const r = src.getBoundingClientRect();
+    const d = h('div', 'rp ' + (amount < 0 ? 'neg' : 'pos'), (amount > 0 ? '+' : '−') + Math.abs(Math.round(amount)));
+    d.style.left = (r.left + r.width / 2) + 'px'; d.style.top = (r.bottom + 2) + 'px'; d.style.color = amount < 0 ? '#ff8a70' : RES_COL[res];
+    box.appendChild(d); setTimeout(() => d.remove(), 1600);
+    src.classList.remove('flash-neg', 'flash-pos'); void src.offsetWidth; src.classList.add(amount < 0 ? 'flash-neg' : 'flash-pos');
+  }
+  spend(cost) { for (const k of ['m', 'p', 'e']) if (cost && cost[k]) this.resPop(k, -cost[k]); }
+  // Global production overview: everything being built, trained or researched.
+  updateProd() {
+    const g = this.g, w = g.world, P = g.P, el = this.$('h-prod'); if (!el) return;
+    const rows = [];
+    for (const b of w.ents) {
+      if (b.dead || b.owner !== g.pid || b.cat !== 'building') continue;
+      if (!b.built) { rows.push({ id: b.id, img: g.r.icon(b.defId, P.color.hex), name: b.def.name, f: b.progress, left: (1 - b.progress) * b.def.time, kind: 'bld' }); continue; }
+      if (b.queue) b.queue.forEach((q, i) => {
+        const u = q.kind === 'unit' ? P.F.units[q.key] : null;
+        const up = q.kind === 'research' ? P.F.upgrades[q.key] : null;
+        rows.push({ id: b.id, img: u ? g.r.icon(u.id, P.color.hex) : null, svg: up ? upgradeIcon(q.key) : q.kind === 'nuke' ? icon('nukearm') : null, name: u ? u.name : up ? up.name + (up.levels > 1 ? ' ' + q.level : '') : 'Nuke', f: i === 0 ? q.t / q.total : 0, left: i === 0 ? q.total - q.t : q.total, kind: q.kind, wait: i > 0 });
+      });
+    }
+    for (const e of w.ents) if (!e.dead && e.owner === g.pid && e.cocoon && e.cocoon.into) { const d = w.players[g.pid].F.units[e.cocoon.into.split('.')[1]]; if (d) rows.push({ id: e.id, img: g.r.icon(d.id, P.color.hex), name: d.name, f: e.cocoon.t / e.cocoon.total, left: e.cocoon.total - e.cocoon.t, kind: 'unit' }); }
+    if (!rows.length) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    const show = rows.slice(0, 12);
+    const key = show.map(r => r.id + r.name + r.wait).join('|');
+    if (el.dataset.k !== key) {
+      el.dataset.k = key;
+      el.innerHTML = `<div class="ph">IN PRODUCTION <b>${rows.length}</b></div>` + show.map((r, i) => `<div class="pr ${r.kind}${r.wait ? ' wait' : ''}" data-id="${r.id}" data-i="${i}">${r.img ? `<img src="${r.img}">` : (r.svg || '').replace('<svg', '<svg width="26" height="26"')}<div class="pm"><div class="pn">${r.name}</div><div class="pb"><i></i></div></div><div class="pt"></div></div>`).join('');
+      el.querySelectorAll('.pr').forEach(d => d.onclick = () => { const e = w.get(+d.dataset.id); if (e) { g.select([e]); g.centerOn(e.x, e.z); } });
+    }
+    el.querySelectorAll('.pr').forEach(d => { const r = show[+d.dataset.i]; if (!r) return; d.querySelector('.pb i').style.width = Math.round(100 * Math.min(1, r.f)) + '%'; d.querySelector('.pt').textContent = r.wait ? 'queued' : Math.ceil(r.left) + 's'; });
+  }
+
+  // ------------------------------------------------------------ story comms
+  comm(who, text) {
+    const C = CHARACTERS[who]; if (!C) return;
+    this.comms.push({ C, text });
+  }
+  skipComms() { if (this.commCur) this.commCur.end = 0; }
+  updateComms(dt) {
+    const el = this.$('h-comms'); if (!el) return;
+    let c = this.commCur;
+    if (c && this.t > c.end) { c = this.commCur = null; }
+    if (!c && this.comms.length) {
+      const n = this.comms.shift();
+      c = this.commCur = { ...n, start: this.t, end: this.t + 3.2 + n.text.length * 0.05 };
+      const team = n.C.faction === 'neutral' ? 0xd58cff : n.C.faction === this.g.P.faction ? this.g.P.color.hex : 0xff6040;
+      el.innerHTML = `<div class="cp"><img src="${this.g.r.icon(n.C.portrait, team)}"></div><div class="cx2"><div class="cn" style="color:${n.C.color}">${n.C.name}</div><div class="ct">${n.C.title}</div><div class="ctx"></div></div>`;
+      el.style.display = 'flex'; el.classList.remove('out'); this.g.audio.ui('ready');
+    }
+    if (!c) { if (el.style.display !== 'none' && !el.classList.contains('out')) { el.classList.add('out'); setTimeout(() => { if (!this.commCur) el.style.display = 'none'; }, 400); } return; }
+    const n = Math.min(c.text.length, Math.floor((this.t - c.start) * 55));
+    const tx = el.querySelector('.ctx'); if (tx && tx.dataset.n !== String(n)) { tx.dataset.n = n; tx.textContent = c.text.slice(0, n); }
+  }
   selBox(d) {
     const el = this.$('h-box'); if (!el) return;
     if (!d) { el.style.display = 'none'; return; }
@@ -147,10 +234,10 @@ export class HUD {
       const s = card[i], b = this.cmdEls[i];
       if (!s) { if (b.dataset.k !== '-') { b.innerHTML = ''; b.dataset.k = '-'; b.classList.add('empty'); b.classList.remove('dis', 'active'); } continue; }
       b.classList.remove('empty');
-      const key = s.name + '|' + (s.img ? 'i' : 's') + '|' + s.hk + '|' + (s.count ?? '');
+      const key = s.name + '|' + (s.img ? 'i' : 's') + '|' + s.hk + '|' + (s.count ?? '') + '|' + (s.cost ? JSON.stringify(s.cost) : '');
       if (b.dataset.k !== key) {
         b.dataset.k = key;
-        b.innerHTML = (s.img ? `<img src="${s.img}" draggable="false">` : s.svg || icon('generic')) + (s.hk && s.hk !== 'Escape' ? `<span class="hk">${s.hk}</span>` : s.hk === 'Escape' ? '<span class="hk">Esc</span>' : '') + (s.count !== null && s.count !== undefined ? `<span class="cnt">${s.count}</span>` : '') + '<div class="cdv" style="transform:scaleY(0)"></div>';
+        b.innerHTML = (s.img ? `<img src="${s.img}" draggable="false">` : s.svg || icon('generic')) + (s.hk && s.hk !== 'Escape' ? `<span class="hk">${s.hk}</span>` : s.hk === 'Escape' ? '<span class="hk">Esc</span>' : '') + (s.count !== null && s.count !== undefined ? `<span class="cnt">${s.count}</span>` : '') + (s.cost && (s.cost.m || s.cost.p || s.cost.e) ? `<span class="cc">${costShort(s.cost)}</span>` : '') + '<div class="cdv" style="transform:scaleY(0)"></div>';
       }
       b.classList.toggle('dis', !!s.dis);
       b.classList.toggle('active', !!s.active || (this.g.mode && this.g.mode.kind && s.name.toLowerCase().startsWith(this.g.mode.kind)));
@@ -183,7 +270,7 @@ export class HUD {
         const sat = this.economySummary();
         el.innerHTML = `<div class="info"><div class="nm">${P.F.name}</div><div class="rl">${MODES[w.mode]?.name || 'Skirmish'} — ${w.map.name}</div>
           <div class="stats" style="margin-top:12px">${sat}</div>
-          <div style="margin-top:12px;color:var(--dim);font-size:12px">Left-click / drag to select · Right-click to command · F1 idle worker · F2 army · Ctrl+1-9 groups</div></div>`;
+          <div style="margin-top:12px;color:var(--dim);font-size:12px">${g.settings.easy !== false ? 'Easy controls: left-click ground to move, click an enemy to attack · drag to select · Esc deselects' : 'Left-click / drag to select · Right-click to command'} · right-drag pans · F1 idle worker · F2 army</div></div>`;
       } else { const s = el.querySelector('.stats'); if (s) s.innerHTML = this.economySummary(); }
       return;
     }
@@ -219,7 +306,9 @@ export class HUD {
     const my = w.ents.filter(e => e.owner === pid);
     const workers = my.filter(e => e.def.worker).length, army = my.filter(e => e.cat === 'unit' && !e.def.worker && e.key !== 'vesicle').length, bld = my.filter(e => e.cat === 'building').length;
     const st = w.players[pid].stats;
-    return `<div><span>Workers</span> ${workers}</div><div><span>Army</span> ${army}</div><div><span>Structures</span> ${bld}</div><div><span>Kills</span> ${st.killed}</div><div><span>Losses</span> ${st.lost}</div><div><span>Mined</span> ${Math.round(st.gathered.m + st.gathered.p + st.gathered.e)}</div>`;
+    const P = w.players[pid], F = P.F;
+    const mech = F.salvage ? `<div><span>Salvaged</span> ${st.salvaged || 0}</div>` : F.plunder ? `<div><span>Plundered</span> ${st.plundered || 0}</div>` : F.income ? `<div><span>Grown</span> ${Math.floor(st.grown || 0)}</div>` : '';
+    return `<div style="grid-column:1/-1;color:var(--acc)"><span>Racial trait</span> ${F.mechanic || ''}</div>${mech}<div><span>Workers</span> ${workers}</div><div><span>Army</span> ${army}</div><div><span>Structures</span> ${bld}</div><div><span>Kills</span> ${st.killed}</div><div><span>Losses</span> ${st.lost}</div><div><span>Mined</span> ${Math.round(st.gathered.m + st.gathered.p + st.gathered.e)}</div>`;
   }
   single(el, e) {
     const g = this.g, w = g.world, def = e.def;
@@ -422,32 +511,38 @@ export class HUD {
     if (this.pauseEl) { this.pauseEl.remove(); this.pauseEl = null; }
     const m = this.endEl = h('div', 'modal endscreen');
     const rows = w.players.filter(p => !p.horde || true).map(p => `<tr><td style="color:${p.color.css}">${p.name} (${p.F.short})</td><td>${p.stats.produced}</td><td>${p.stats.killed}</td><td>${p.stats.lost}</td><td>${Math.round(p.stats.gathered.m)}</td><td>${Math.round(p.stats.gathered.p)}</td><td>${Math.round(p.stats.gathered.e)}</td><td>${p.stats.built}</td></tr>`).join('');
-    const nextMission = win && g.cfg.campaign !== undefined && g.cfg.campaign < 2;
-    m.innerHTML = `<div class="panel cut" style="min-width:720px"><h1 class="${win ? 'win' : 'lose'}">${win ? 'VICTORY' : 'DEFEAT'}</h1>
+    const ci = g.cfg.campaign, M = ci !== undefined ? CAMPAIGN[ci] : null;
+    const nextMission = win && M && ci < CAMPAIGN.length - 1;
+    const story = M ? (win ? M.outro : [{ who: Object.keys(CHARACTERS).find(k => CHARACTERS[k].faction === M.faction) || 'varro', text: 'We have been beaten back... Regroup, Commander. Kharos is not lost yet. Try again.' }]) : null;
+    const storyHtml = story ? `<div class="outro">${story.map(l => { const C = CHARACTERS[l.who]; return `<div class="ol"><img src="${g.r.icon(C.portrait, C.faction === M.faction ? g.P.color.hex : 0xff6040)}"><div><b style="color:${C.color}">${C.name}</b><p>${l.text}</p></div></div>`; }).join('')}${win && ci === CAMPAIGN.length - 1 ? '<div class="theend">— THE END —<br><span>Thank you for playing NEXUS: Galactic Ascension</span></div>' : ''}</div>` : '';
+    m.innerHTML = `<div class="panel cut" style="min-width:720px;max-width:900px"><h1 class="${win ? 'win' : 'lose'}">${win ? 'VICTORY' : 'DEFEAT'}</h1>${M ? `<div style="text-align:center;color:var(--acc);letter-spacing:3px">${M.chapter.toUpperCase()} · ${M.title.toUpperCase()}</div>` : ''}${storyHtml}
       <div style="text-align:center;color:var(--dim)">Game time ${fmtT(w.time)}${w.survival ? ` · Waves survived: ${win ? w.survival.total : Math.max(0, w.survival.wave - 1)}` : ''}</div>
       <table class="st"><tr><th>Player</th><th>Units</th><th>Kills</th><th>Losses</th><th>Minerals</th><th>Plasma</th><th>Exotic</th><th>Structures</th></tr>${rows}</table>
-      <div class="row" style="justify-content:center">${nextMission ? '<button class="btn primary" data-a="next">Next Mission</button>' : ''}<button class="btn" data-a="watch">${win ? 'Continue' : 'Watch'}</button><button class="btn" data-a="menu">Main Menu</button></div></div>`;
+      <div class="row" style="justify-content:center">${nextMission ? '<button class="btn primary" data-a="next">Next Chapter ▸</button>' : ''}${M && !win ? '<button class="btn primary" data-a="retry">Retry Mission</button>' : ''}<button class="btn" data-a="watch">${win ? 'Continue' : 'Watch'}</button><button class="btn" data-a="menu">Main Menu</button></div></div>`;
     this.root.appendChild(m);
     m.querySelector('[data-a=menu]').onclick = () => g.app.toMenu();
     m.querySelector('[data-a=watch]').onclick = () => { m.remove(); this.endEl = null; if (!win) g.spectate(); };
-    const nx = m.querySelector('[data-a=next]'); if (nx) nx.onclick = () => g.app.startCampaign(g.cfg.campaign + 1);
+    const nx = m.querySelector('[data-a=next]'); if (nx) nx.onclick = () => g.app.menu.briefing(g.cfg.campaign + 1);
+    const rt = m.querySelector('[data-a=retry]'); if (rt) rt.onclick = () => g.app.startCampaign(g.cfg.campaign);
   }
   toggleHelp() {
     if (this.helpEl) { this.helpEl.remove(); this.helpEl = null; return; }
     const d = this.helpEl = h('div', 'panel help pe');
     d.innerHTML = `<h2 style="margin-top:0">Controls</h2><table>
-      <tr><td><kbd>Left-click</kbd> / drag</td><td>Select unit / box-select. <kbd>Shift</kbd> adds, <kbd>Ctrl</kbd>/double-click selects all of type on screen.</td></tr>
-      <tr><td><kbd>Right-click</kbd></td><td>Smart command: move, attack, gather, repair, set rally. <kbd>Shift</kbd> queues waypoints.</td></tr>
+      <tr><td><kbd>Left-drag</kbd></td><td>Box-select units. Click a unit to select it. <kbd>Shift</kbd> adds, <kbd>Ctrl</kbd>/double-click selects all of that type.</td></tr>
+      <tr><td><kbd>Left-click</kbd> ground / enemy</td><td><b>Easy controls</b> (on by default, see Settings): with units selected, click the ground to move there, or click an enemy to attack it. <kbd>Esc</kbd> deselects.</td></tr>
+      <tr><td><kbd>Right-click</kbd></td><td>Smart command: move, attack, gather, repair, set rally. <kbd>Shift</kbd> queues waypoints. <b>Right-drag</b> pans the camera.</td></tr>
+      <tr><td><kbd>F</kbd> / ⌖ Follow</td><td>Camera follows the selected units. <kbd>Backspace</kbd> / ⌂ Base jumps home.</td></tr>
       <tr><td><kbd>A</kbd> <kbd>M</kbd> <kbd>P</kbd> <kbd>S</kbd> <kbd>H</kbd></td><td>Attack(-move), Move, Patrol, Stop, Hold position</td></tr>
       <tr><td>Command card</td><td>Every button shows its hotkey in the corner (B = build menu for workers).</td></tr>
       <tr><td><kbd>Ctrl</kbd>+<kbd>1-9</kbd></td><td>Assign control group; <kbd>1-9</kbd> recall (double-tap centers); <kbd>Shift</kbd>+<kbd>1-9</kbd> add</td></tr>
       <tr><td><kbd>Tab</kbd></td><td>Cycle active unit type in mixed selections</td></tr>
       <tr><td><kbd>F1</kbd> <kbd>F2</kbd> <kbd>F3</kbd></td><td>Idle worker · Select army · Tech tree</td></tr>
       <tr><td><kbd>Space</kbd> / <kbd>Backspace</kbd></td><td>Jump to last alert · Cycle bases</td></tr>
-      <tr><td>Arrows / screen edge / middle-drag</td><td>Scroll camera; mouse wheel zooms</td></tr>
+      <tr><td>Arrows / screen edge / right- or middle-drag</td><td>Scroll camera; the mouse wheel zooms toward the cursor</td></tr>
       <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>Game speed</td></tr>
       <tr><td><kbd>Esc</kbd> / <kbd>F10</kbd></td><td>Cancel / back / pause menu</td></tr></table>
-      <h3>Tips</h3><p>Workers gather minerals automatically from the start. Build an extractor on a green plasma vent to harvest plasma; violet exotic crystals fuel elite units. Supply structures raise your army cap (max 200). Veyr structures need biomass; Astral structures need a Conduit power field. Units gain veterancy ranks from kills (+10% damage and health per rank).</p>
+      <h3>Tips</h3><p>Workers gather minerals automatically from the start. Build an extractor on a green plasma vent to harvest plasma; violet exotic crystals fuel elite units. Supply structures raise your army cap (max 200). Veyr structures need biomass; Astral structures need a Conduit power field. Synthara units self-repair and refund salvage; Ashen kills pay plunder; Verdant Grove Trees grow minerals and groves heal nearby units. The production panel (top-right) and the icons over your buildings show everything you are buying. Units gain veterancy ranks from kills (+10% damage and health per rank).</p>
       <button class="btn small" id="help-x">Close</button>`;
     this.root.appendChild(d);
     d.querySelector('#help-x').onclick = () => this.toggleHelp();

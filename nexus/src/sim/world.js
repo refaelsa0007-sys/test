@@ -1,6 +1,6 @@
 // World: the authoritative game simulation. Fixed timestep, renderer-agnostic.
 // All player/AI actions go through world.command() so humans and AI play by the same rules.
-import { FACTIONS, DEFS, getDef, RESOURCE_DEFS, PLAYER_COLORS, upgradeCost, findUpgrade } from '../data/index.js';
+import { FACTIONS, DEFS, getDef, RESOURCE_DEFS, PLAYER_COLORS, upgradeCost, findUpgrade, upgEff } from '../data/index.js';
 import { GameMap } from './map.js';
 import { Pathfinder } from './pathfinding.js';
 import { SpatialHash } from './spatial.js';
@@ -146,8 +146,20 @@ export class World {
     }
     if (e.cat === 'resource') { this.occupy(e, 0); if (e.extractor) { const x = this.get(e.extractor); if (x) x.depleted = true; } }
     if (owner) owner.stats.lost++;
+    // Synthara salvage: a fraction of a lost unit's minerals returns to the owner
+    if (owner && owner.F.salvage && e.cat === 'unit' && !e.def.internal && e.def.cost.m) {
+      const m = Math.round(e.def.cost.m * (owner.F.salvage + upgEff(owner, null, 'salvage')));
+      if (m > 0) { owner.res.m += m; owner.stats.salvaged = (owner.stats.salvaged || 0) + m; this.events.push({ t: 'bounty', owner: e.owner, x: e.x, z: e.z, m, kind: 'salvage' }); }
+    }
     if (killer && killer.owner >= 0 && this.players[killer.owner] && killer.owner !== e.owner) {
       this.players[killer.owner].stats.killed++;
+      // Ashen plunder: kills pay a share of the victim's cost
+      const KP = this.players[killer.owner];
+      if (KP.F.plunder && e.cat !== 'resource' && this.isEnemy(killer.owner, e.owner)) {
+        const f = KP.F.plunder + upgEff(KP, null, 'plunder');
+        const m = Math.round((e.def.cost?.m || 0) * f), p = Math.round((e.def.cost?.p || 0) * f);
+        if (m || p) { KP.res.m += m; KP.res.p += p; KP.stats.plundered = (KP.stats.plundered || 0) + m + p; this.events.push({ t: 'bounty', owner: killer.owner, x: e.x, z: e.z, m, p, kind: 'plunder' }); }
+      }
       if (killer.cat === 'unit' && e.cat !== 'resource') {
         killer.kills++;
         const v = (e.def.cost?.m || 25) + (e.def.cost?.p || 0) * 1.5 + (e.def.cost?.e || 0) * 2;
@@ -217,6 +229,34 @@ export class World {
     return this.fog[team] ? this.fog[team].detected(e.x, e.z) : false;
   }
 
+  // Faction passives that run twice a second: Verdant groves heal units and Grove Trees grow minerals.
+  factionTick(dt) {
+    for (const P of this.players) {
+      const F = P.F;
+      if (!F.grove && !F.income) continue;
+      if (!P.alive) continue;
+      const heal = F.grove ? F.grove.heal * upgEff(P, null, 'grove') * dt : 0;
+      let trees = 0;
+      for (const b of this.ents) {
+        if (b.dead || b.owner !== P.id || b.cat !== 'building' || !b.built) continue;
+        if (F.income && b.key === F.income.key) trees++;
+        if (heal && !b.def.extractor) {
+          for (const u of this.hash.query(b.x, b.z, F.grove.r)) {
+            if (u.owner !== P.id || u.cat !== 'unit' || u.hp >= u.maxHp || u._gt === this.tickN) continue;
+            u._gt = this.tickN;
+            u.hp = Math.min(u.maxHp, u.hp + heal); u.groveT = this.time;
+          }
+        }
+      }
+      if (trees) {
+        const g = trees * F.income.m * upgEff(P, null, 'income') * dt;
+        P.res.m += g; P.stats.grown = (P.stats.grown || 0) + g;
+        P.incomeAcc = (P.incomeAcc || 0) + g;
+        if (P.incomeAcc >= 10) { this.events.push({ t: 'income', owner: P.id, m: Math.floor(P.incomeAcc) }); P.incomeAcc -= Math.floor(P.incomeAcc); }
+      }
+    }
+  }
+
   // ---------------- main tick
   tick() {
     const dt = TICK;
@@ -233,7 +273,7 @@ export class World {
     this.processPaths();
 
     // players
-    if (this.tickN % 10 === 0) for (const p of this.players) Units.recomputeSupply(this, p);
+    if (this.tickN % 10 === 0) { for (const p of this.players) Units.recomputeSupply(this, p); this.factionTick(0.5); }
 
     // entities
     const n = this.ents.length;

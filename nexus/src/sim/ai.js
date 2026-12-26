@@ -264,7 +264,7 @@ export class AIPlayer {
     }
     if (my.pendingBuild && my.workers.filter(u => u.orders[0]?.type === 'build').length >= 2) return;
     const t = w.time;
-    for (const s of PLANS[this.F.id]) {
+    for (const s of (this.F.ai?.plan || PLANS[this.F.id])) {
       if (s.diff && (this.d.micro || 0) < s.diff) continue;
       if (s.t && t < s.t * (this.diffKey === 'easy' ? 1.4 : 1)) continue;
       if (s.w && my.workers.length < s.w) continue;
@@ -288,7 +288,7 @@ export class AIPlayer {
     }
     // macro: spend floating resources on extra production
     if (P.res.m > 550 && t > 240 && !this.underAttackHome) {
-      const extra = { dominion: [['barracks', 5], ['war_factory', 3], ['aerodrome', 2]], veyr: [['hive', my.hqs.length + 1]], astral: [['gateway', 8], ['construct_foundry', 2], ['celestial_gate', 3]] }[this.F.id];
+      const extra = this.F.ai?.extra || { dominion: [['barracks', 5], ['war_factory', 3], ['aerodrome', 2]], veyr: [['hive', my.hqs.length + 1]], astral: [['gateway', 8], ['construct_foundry', 2], ['celestial_gate', 3]] }[this.F.id];
       for (const [k, max] of extra) {
         const def = this.F.buildings[k];
         if ((my.byKey[k] || 0) >= max || !w.meetsReq(this.pid, def.req) || !w.canAfford(this.pid, def.cost)) continue;
@@ -424,7 +424,7 @@ export class AIPlayer {
     const w = this.w, my = this.my;
     if (!this.d.defenses || w.time < 360) return;
     const prof = this.enemyProfile();
-    const keys = this.F.id === 'dominion' ? ['sentinel_turret'] : this.F.id === 'veyr' ? (prof.air > 0.25 ? ['spore_tower', 'spine_crawler'] : ['spine_crawler', 'spore_tower']) : ['prism_cannon'];
+    const keys = this.F.ai?.defense || (this.F.id === 'dominion' ? ['sentinel_turret'] : this.F.id === 'veyr' ? (prof.air > 0.25 ? ['spore_tower', 'spine_crawler'] : ['spine_crawler', 'spore_tower']) : ['prism_cannon']);
     for (const h of my.hqs) {
       if (!h.built) continue;
       for (const k of keys) {
@@ -445,7 +445,7 @@ export class AIPlayer {
     const w = this.w, P = this.p;
     if (w.time < 180) return;
     if (this.w.rng() > this.d.research) return;
-    for (const key of RESEARCH[this.F.id]) {
+    for (const key of (this.F.ai?.research || RESEARCH[this.F.id])) {
       const u = this.F.upgrades[key];
       const lvl = P.upgrades[key] || 0;
       if (lvl >= u.levels || P.researching[key]) continue;
@@ -464,7 +464,7 @@ export class AIPlayer {
   // ------------------------------------------------------------------ production
   chooseUnit(pool) {
     const prof = this.enemyProfile();
-    const R = ROSTER[this.F.id];
+    const R = this.F.ai?.roster || ROSTER[this.F.id];
     let tot = 0; const opts = [];
     for (const key of pool) {
       const d = this.F.units[key]; let s = R[key] || 0.3;
@@ -482,6 +482,8 @@ export class AIPlayer {
       if (key === 'matriarch' && (this.my.byKey.matriarch || 0) >= this.my.hqs.length) s = 0;
       if (key === 'psion' && !this.p.upgrades.ast_tempest) s *= 0.2;
       if (key === 'warden' && (this.my.byKey.warden || 0) >= 2) s *= 0.2;
+      if (d.healer && (this.my.byKey[key] || 0) >= 3) s *= 0.15;
+      if (d.detector && !d.weapons.length) s = (this.my.byKey[key] || 0) >= 1 ? 0 : prof.cloak ? 3 : 0.05;
       if (d.cost.e && this.p.res.e < d.cost.e) s = 0;
       // later in the game prefer higher-tier units
       s *= 1 + Math.min(2, this.w.time / 600) * (value(d) / 250);
@@ -534,10 +536,10 @@ export class AIPlayer {
       return;
     }
     for (const b of my.buildings) {
-      if (!b.built || !b.def.produce || b.def.hq && b.key !== 'nexus') continue;
+      if (!b.built || !b.def.produce || b.def.hq && !b.def.produce.some(k => this.F.units[k]?.unique)) continue;
       if (b.queue.length >= (P.res.m > 500 ? 2 : 1) || b.unpowered) continue;
       let pool = b.def.produce.filter(k => k !== this.F.worker && k !== '$nuke' && trainable(w, P, b, k).ok);
-      if (b.key === 'nexus') pool = pool.filter(k => k === 'oracle');
+      if (b.def.hq) pool = pool.filter(k => this.F.units[k].unique);
       if (!pool.length) continue;
       const k = this.chooseUnit(pool); if (!k) continue;
       const d = this.F.units[k];
@@ -793,14 +795,15 @@ export class AIPlayer {
           const c = clump(near, 3.5); if (c && c.n >= 5) use(u, 'timewarp', { x: c.x, z: c.z });
           break;
         }
+        default: this.genericMicro(u, near, use, enemiesNear, clump);
       }
     }
-    // structures
-    if (this.F.id === 'astral') {
-      for (const h of this.my.hqs) if (h.built && h.en >= 50) {
-        const b = this.my.buildings.find(b => b.queue?.length && !(b.buffs.chrono > w.time));
-        if (b) this.cmd({ type: 'ability', ids: [h.id], ab: 'chrono', targetId: b.id });
-      }
+    // structures: chrono-type boosts on busy production
+    for (const h of this.my.hqs) {
+      const ab = h.def.abil.find(a => (ABILITIES[a]?.as || a) === 'chrono');
+      if (!ab || !h.built || h.en < 50) continue;
+      const b = this.my.buildings.find(b => b.queue?.length && !(b.buffs.chrono > w.time));
+      if (b) this.cmd({ type: 'ability', ids: [h.id], ab, targetId: b.id });
     }
     if (this.F.id === 'dominion') {
       // scan cloaked attackers
@@ -817,3 +820,30 @@ export class AIPlayer {
 }
 
 function P_res(p) { return p.res.m; }
+
+// Ability micro for units whose abilities are behaviour aliases (newer factions).
+AIPlayer.prototype.genericMicro = function (u, near, use, enemiesNear, clump) {
+  const w = this.w;
+  if (!near) return;
+  for (const ab of u.def.abil) {
+    const A = ABILITIES[ab]; if (!A) continue;
+    switch (A.as || ab) {
+      case 'stim': if (near.length >= 3 && !(u.buffs.stim > w.time) && u.hp > u.maxHp * 0.7) use(u, ab); break;
+      case 'overcharge': if (near.filter(e => e.cat === 'unit').length >= 2) use(u, ab); break;
+      case 'cloak': if (near.length >= 2 && !u.cloakOn) use(u, ab); break;
+      case 'siege': {
+        const n2 = enemiesNear(u, 13).filter(e => !e.air);
+        if (!u.mode && n2.length && dist(u.x, u.z, n2[0].x, n2[0].z) < 12.5) use(u, ab);
+        else if (u.mode && !n2.length && (w.tickN + u.id) % 6 === 0) use(u, ab);
+        break;
+      }
+      case 'fungal': case 'timewarp': { const c = clump(near, A.radius || 2.4); if (c && c.n >= 4) use(u, ab, { x: c.x, z: c.z }); break; }
+      case 'guardian': if (near.filter(e => e.def.weapons.some(wp => wp.rng > 2)).length >= 4) use(u, ab); break;
+      case 'transfuse': {
+        const hurt = w.hash.query(u.x, u.z, 8).find(e => e.owner === this.pid && e.cat === 'unit' && e.hp < e.maxHp * 0.45 && value(e.def) >= 100);
+        if (hurt) use(u, ab, { targetId: hurt.id });
+        break;
+      }
+    }
+  }
+};

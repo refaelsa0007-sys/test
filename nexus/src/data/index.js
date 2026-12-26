@@ -2,10 +2,17 @@
 import dominion from './dominion.js';
 import veyr from './veyr.js';
 import astral from './astral.js';
+import synthara from './synthara.js';
+import ashen from './ashen.js';
+import verdant from './verdant.js';
 import { ABILITIES } from './abilities.js';
 
-export const FACTIONS = { dominion, veyr, astral };
-export const FACTION_IDS = ['dominion', 'veyr', 'astral'];
+export const FACTIONS = { dominion, veyr, astral, synthara, ashen, verdant };
+export const FACTION_IDS = ['dominion', 'veyr', 'astral', 'synthara', 'ashen', 'verdant'];
+// per-faction defaults for the original three
+Object.assign(dominion, { fxKind: 'mech', color: 0xffb347, mechanic: 'Fortify & Repair' });
+Object.assign(veyr, { fxKind: 'bio', color: 0x9bff3a, bio: true, creep: true, mechanic: 'Biomass & Larva' });
+Object.assign(astral, { fxKind: 'energy', color: 0x52e2ff, power: true, mechanic: 'Shields & Warp-in' });
 export { ABILITIES };
 
 export const RESOURCE_DEFS = {
@@ -25,13 +32,33 @@ for (const fid of FACTION_IDS) {
   }
   for (const [k, d] of Object.entries(f.buildings)) {
     d.key = k; d.id = fid + '.' + k; d.faction = fid; d.cat = 'building';
-    d.cost = d.cost || {}; d.weapons = d.weapons || []; d.abil = d.abil || []; d.attrs = ['armored', 'structure', ...(fid === 'veyr' ? ['bio'] : ['mech'])];
+    d.cost = d.cost || {}; d.weapons = d.weapons || []; d.abil = d.abil || []; d.attrs = ['armored', 'structure', ...(f.bio ? ['bio'] : ['mech'])];
     d.sh = d.sh || 0; d.energy = d.energy || 0; d.r = d.size * 0.5;
-    if (fid === 'veyr' && !d.noCreep && d.key !== 'creep_node') d.needsCreep = true;
-    if (fid === 'astral' && !d.noPower) d.needsPower = true;
+    if (f.creep && !d.noCreep && d.key !== 'creep_node') d.needsCreep = true;
+    if (f.power && !d.noPower) d.needsPower = true;
     DEFS[d.id] = d;
   }
   for (const [k, u] of Object.entries(f.upgrades)) { u.key = k; u.faction = fid; u.levels = u.levels || 1; }
+  f.effUpgrades = Object.values(f.upgrades).filter(u => u.eff);
+}
+
+// Generic data-driven upgrade effects: returns the combined modifier for `stat`
+// ('speed'|'atk'|'regen'|'grove'|'income' multiply; 'hp'|'range'|'armor'|'dmg'|'salvage'|'plunder' add).
+const MULT = new Set(['speed', 'atk', 'regen', 'grove', 'income']);
+export function upgEff(P, e, stat) {
+  const mult = MULT.has(stat);
+  let v = mult ? 1 : 0;
+  if (!P || !P.F.effUpgrades.length) return v;
+  for (const u of P.F.effUpgrades) {
+    const x = u.eff; if (x[stat] === undefined || !P.upgrades[u.key]) continue;
+    if (e) {
+      if (x.keys && !x.keys.includes(e.key)) continue;
+      if (x.air && !e.air) continue;
+      if (x.ground && (e.air || e.cat !== 'unit')) continue;
+    }
+    if (mult) v *= x[stat]; else v += x[stat];
+  }
+  return v;
 }
 for (const [k, d] of Object.entries(RESOURCE_DEFS)) { d.key = k; d.id = 'res.' + k; d.cat = 'resource'; d.r = d.size / 2; d.attrs = []; d.weapons = []; d.abil = []; d.cost = {}; DEFS[d.id] = d; }
 

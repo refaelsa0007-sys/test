@@ -3,6 +3,7 @@
 // group: lit surfaces + emissive glow), cached per (model, team colour).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EXT_PALETTES, EXT_MATS, registerExtModels } from './models_ext.js';
 
 // ------------------------------------------------------------ palettes
 export const PALETTES = {
@@ -11,6 +12,7 @@ export const PALETTES = {
   astral: { hull: 0xe2dccb, hull2: 0xb9b29e, dark: 0x262b42, metal: 0xd1a648, glow: 0x52e2ff, glow2: 0xb07bff, visor: 0x9ff3ff, white: 0xf4f0e6, gold: 0xd4a64a },
   neutral: { hull: 0x555a60, hull2: 0x3a3e44, dark: 0x1a1c1f, metal: 0x8c9196, glow: 0x46b7ff, glow2: 0x9b5cff, visor: 0x9ff3ff, white: 0xdddddd, rock: 0x4b4640, rock2: 0x37332f },
 };
+Object.assign(PALETTES, EXT_PALETTES);
 const GLOW_KEYS = new Set(['glow', 'glow2', 'visor', 'tglow']);
 
 // ------------------------------------------------------------ part helpers
@@ -75,6 +77,7 @@ export function initMaterials() {
   for (const f of ['dominion', 'veyr', 'astral', 'neutral']) {
     MATS[f] = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: f === 'veyr' ? 0.75 : f === 'astral' ? 0.35 : 0.5, metalness: f === 'veyr' ? 0.05 : f === 'astral' ? 0.55 : 0.6, flatShading: f !== 'veyr' });
   }
+  for (const [f, m] of Object.entries(EXT_MATS)) MATS[f] = new THREE.MeshStandardMaterial({ vertexColors: true, ...m });
   MATS.glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   MATS.glow.color.setScalar(2.4);
   MATS.ghostOk = new THREE.MeshBasicMaterial({ color: 0x40ff80, transparent: true, opacity: 0.45, depthWrite: false });
@@ -344,6 +347,8 @@ export function createModel(defId, teamHex, opts = {}) {
   root.userData.inner = inner;
   return root;
 }
+
+registerExtModels(S, { P, box, cyl, sph, cone, oct, ico, tor, D90, pair });
 
 export function hasModel(defId) { return !!S[defId]; }
 export const MODEL_SPECS = S;

@@ -3,6 +3,7 @@ import { store } from '../storage.js';
 import { FACTIONS, FACTION_IDS, PLAYER_COLORS } from '../data/index.js';
 import { MAPS, GameMap } from '../sim/map.js';
 import { MODES, CAMPAIGN } from '../sim/modes.js';
+import { CHARACTERS, PROLOGUE } from '../data/story.js';
 import { listSaves, loadGame, deleteSave } from '../save.js';
 
 const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -22,13 +23,13 @@ export class Menu {
     el.innerHTML = `<div class="menu-left">
       <div class="logo">NEXUS</div><div class="logo-sub">GALACTIC ASCENSION</div>
       <button class="btn primary" data-a="skirmish">Skirmish</button>
-      <button class="btn" data-a="campaign">Campaign</button>
+      <button class="btn" data-a="campaign">Campaign — The Nexus Awakens</button>
       <button class="btn" data-a="survival">Survival</button>
       <button class="btn" data-a="sandbox">Sandbox</button>
       <button class="btn" data-a="load">Load Game</button>
       <button class="btn" data-a="codex">Codex</button>
       <button class="btn" data-a="settings">Settings</button>
-      <div class="menu-foot">Three factions. One galaxy.<br>Iron Dominion · Veyr Collective · Astral Ascendancy<br><span style="opacity:.6">Original real-time strategy · WebGL · procedural art &amp; audio</span></div></div>`;
+      <div class="menu-foot">Six peoples. One galaxy. One Nexus.<br>Dominion · Veyr · Astral · Synthara · Ashen · Verdant<br><span style="opacity:.6">Original real-time strategy · WebGL · procedural art &amp; audio</span></div></div>`;
     this.ui.appendChild(el); this.wire(el);
     el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
       this.click();
@@ -55,7 +56,7 @@ export class Menu {
     for (const id of FACTION_IDS) {
       const F = FACTIONS[id];
       const c = h('div', `fac-card fac-${id}` + (sel === id ? ' sel' : ''));
-      c.innerHTML = `<img src="${this.app.renderer.icon(F.id + '.' + F.hq, PLAYER_COLORS[id === 'dominion' ? 0 : id === 'veyr' ? 4 : 1].hex)}"><div class="fn">${F.name}</div><div class="ft">${F.tagline || ''}</div><div class="fd">${F.desc}</div>
+      c.innerHTML = `<img src="${this.app.renderer.icon(F.id + '.' + F.hq, PLAYER_COLORS[{ dominion: 0, veyr: 4, astral: 1, synthara: 2, ashen: 3, verdant: 2 }[id] ?? 0].hex)}"><div class="fn" style="color:#${(F.color || 0xffffff).toString(16).padStart(6, '0')}">${F.name}</div><div class="ft">${F.tagline || ''}</div><div class="fm">✦ ${F.mechanic || ''}</div><div class="fd">${F.desc}</div>
         <div class="fs"><b>Strengths:</b> ${[].concat(F.strengths || []).join(', ')}<br><i>Weaknesses:</i> ${[].concat(F.weaknesses || []).join(', ')}</div>`;
       c.onclick = () => { this.click(); wrap.querySelectorAll('.fac-card').forEach(x => x.classList.remove('sel')); c.classList.add('sel'); onPick(id); };
       wrap.appendChild(c);
@@ -123,13 +124,13 @@ export class Menu {
         r.innerHTML = `<span class="sw" style="background:${PLAYER_COLORS[(st.color + i + 1) % 5].css}"></span>
           <select data-k="faction">${FACTION_IDS.map(f => `<option value="${f}" ${o.faction === f ? 'selected' : ''}>${FACTIONS[f].name}</option>`).join('')}</select>
           ${mode === 'sandbox' ? '' : `<select data-k="ai">${DIFFS.map(([k, n]) => `<option value="${k}" ${o.ai === k ? 'selected' : ''}>${n} AI</option>`).join('')}</select>
-          Team <select data-k="team">${[1, 2, 3].map(t => `<option ${o.team === t ? 'selected' : ''}>${t}</option>`).join('')}</select>`}
+          Team <select data-k="team">${[0, 1, 2, 3].map(t => `<option value="${t}" ${o.team === t ? 'selected' : ''}>${t === 0 ? '0 (ally)' : t}</option>`).join('')}</select>`}
           ${i > 0 ? '<button class="btn small" data-rm>Remove</button>' : ''}`;
         r.querySelectorAll('select').forEach(s => s.onchange = () => { o[s.dataset.k] = s.dataset.k === 'team' ? +s.value : s.value; });
         const rm = r.querySelector('[data-rm]'); if (rm) rm.onclick = () => { st.opponents.splice(i, 1); renderOpp(); };
         oppBox.appendChild(r);
       });
-      if (st.opponents.length < maxOpp && mode !== 'sandbox') { const add = h('button', 'btn small', '+ Add AI opponent'); add.onclick = () => { st.opponents.push({ faction: FACTION_IDS[st.opponents.length % 3], ai: 'normal', team: st.opponents.length + 1 }); renderOpp(); }; oppBox.appendChild(add); }
+      if (st.opponents.length < maxOpp && mode !== 'sandbox') { const add = h('button', 'btn small', '+ Add AI opponent'); add.onclick = () => { st.opponents.push({ faction: FACTION_IDS[(st.opponents.length * 2 + 1) % FACTION_IDS.length], ai: 'normal', team: st.opponents.length + 1 }); renderOpp(); }; oppBox.appendChild(add); }
       const fogRow = h('div', 'row'); fogRow.style.marginTop = '10px';
       fogRow.innerHTML = `<label><input type="checkbox" ${st.fog ? 'checked' : ''}> Fog of war</label><span style="color:var(--dim);font-size:12px">You are on team 0. Opponents on the same team are allied with each other.</span>`;
       fogRow.querySelector('input').onchange = e => st.fog = e.target.checked;
@@ -151,20 +152,54 @@ export class Menu {
   }
 
   campaign() {
-    const box = this.screen('Campaign', 'The war for the Exotic Rifts. Complete each mission to unlock the next.');
+    const box = this.screen('Campaign — The Nexus Awakens', 'Eight chapters. Six peoples. One ancient machine beneath the rifts of Kharos.');
     const prog = Number(store.get('nexus_campaign') || 0);
+    const pro = h('div', 'prologue');
+    pro.innerHTML = `<div class="pt">PROLOGUE</div>${PROLOGUE.map(p => `<p>${p}</p>`).join('')}`;
+    box.appendChild(pro);
     CAMPAIGN.forEach((c, i) => {
       const locked = i > prog;
+      const F = FACTIONS[c.faction];
+      const lead = CHARACTERS[c.briefing[0].who];
       const d = h('div', 'mission' + (locked ? ' locked' : ''));
-      d.innerHTML = `<img src="${this.app.renderer.icon(c.faction + '.' + FACTIONS[c.faction].hq, 0x2f8fff)}" style="width:84px;height:84px"><div style="flex:1"><div class="mt">Mission ${i + 1}: ${c.title} ${i < prog ? '<span style="color:var(--good);font-size:13px">✔ Completed</span>' : ''}</div>
-        <div class="mb">${c.briefing}</div><div class="mo">Objective: ${c.objective} · Faction: ${FACTIONS[c.faction].name} · Map: ${MAPS[c.map].name}</div></div>
-        <div><button class="btn primary" ${locked ? 'disabled' : ''}>${locked ? 'Locked' : 'Play'}</button></div>`;
-      d.querySelector('button').onclick = () => { if (!locked) { this.click(); this.app.startCampaign(i); } };
+      d.innerHTML = `<img src="${this.app.renderer.icon(lead.portrait, 0x2f8fff)}" style="width:84px;height:84px"><div style="flex:1"><div class="mch">${c.chapter} · <span style="color:#${F.color.toString(16).padStart(6, '0')}">${F.name}</span></div><div class="mt">${c.title} ${i < prog ? '<span style="color:var(--good);font-size:13px">✔ Completed</span>' : ''}</div>
+        <div class="mb">${locked ? '<i>Complete the previous chapter to unlock.</i>' : c.briefing[0].text}</div><div class="mo">Objective: ${c.objective} · Map: ${MAPS[c.map].name}</div></div>
+        <div><button class="btn primary" ${locked ? 'disabled' : ''}>${locked ? 'Locked' : 'Briefing ▸'}</button></div>`;
+      d.querySelector('button').onclick = () => { if (!locked) { this.click(); this.briefing(i); } };
       box.appendChild(d);
     });
     const f = h('div', 'footer-btns'); f.innerHTML = '<button class="btn">Back</button><button class="btn small" title="Unlock all missions">Unlock all</button>';
     f.children[0].onclick = () => { this.click(); this.main(); };
-    f.children[1].onclick = () => { store.set('nexus_campaign', '3'); this.campaign(); };
+    f.children[1].onclick = () => { store.set('nexus_campaign', String(CAMPAIGN.length)); this.campaign(); };
+    box.appendChild(f); this.wire(box);
+  }
+
+  // Mission briefing: the story dialogue for a chapter, revealed line by line.
+  briefing(i) {
+    const c = CAMPAIGN[i], F = FACTIONS[c.faction];
+    if (this.app.game.running) this.app.toMenu();
+    const box = this.screen(`${c.chapter}: ${c.title}`, `${F.name} · ${MAPS[c.map].name}`);
+    box.classList.add('briefing');
+    const lines = h('div', 'brief-lines');
+    box.appendChild(lines);
+    const obj = h('div', 'brief-obj', `<b>OBJECTIVE</b> ${c.objective}`);
+    box.appendChild(obj);
+    let n = 0;
+    const next = () => {
+      if (n >= c.briefing.length) return;
+      const l = c.briefing[n++], C = CHARACTERS[l.who];
+      const d = h('div', 'bl');
+      d.innerHTML = `<img src="${this.app.renderer.icon(C.portrait, C.faction === c.faction ? 0x2f8fff : 0xff3b30)}"><div><div class="bn" style="color:${C.color}">${C.name}</div><div class="bt">${C.title}</div><p>${l.text}</p></div>`;
+      lines.appendChild(d); this.app.audio.ui('ready');
+      requestAnimationFrame(() => d.classList.add('in'));
+      if (n < c.briefing.length) this.briefT = setTimeout(next, 900 + l.text.length * 22);
+    };
+    next();
+    const f = h('div', 'footer-btns');
+    f.innerHTML = '<button class="btn" data-a="back">Back</button><button class="btn" data-a="all">Show all</button><button class="btn primary" data-a="go">Begin Mission ▸</button>';
+    f.querySelector('[data-a=back]').onclick = () => { clearTimeout(this.briefT); this.click(); this.campaign(); };
+    f.querySelector('[data-a=all]').onclick = () => { clearTimeout(this.briefT); while (n < c.briefing.length) { next(); clearTimeout(this.briefT); } };
+    f.querySelector('[data-a=go]').onclick = () => { clearTimeout(this.briefT); this.click(); this.app.startCampaign(i); };
     box.appendChild(f); this.wire(box);
   }
 
@@ -219,6 +254,7 @@ export class Menu {
       <span>Graphics quality</span><select data-k="quality"><option value="low">Low (no bloom/shadows)</option><option value="medium">Medium</option><option value="high">High</option></select><span></span>
       <span>Health bars</span><select data-k="bars"><option value="selected">Selected only</option><option value="damaged">Damaged units</option><option value="all">Always</option></select><span></span>
       <span>Edge scrolling</span><input type="checkbox" data-k="edge"><span></span>
+      <span>Easy controls</span><input type="checkbox" data-k="easy"><span style="font-size:12px;color:var(--dim)">Left-click ground to move, click enemies to attack</span>
       </div><div class="footer-btns"><span></span><button class="btn primary" data-a="close">Done</button></div></div>`;
     const upd = () => m.querySelectorAll('[data-v]').forEach(v => v.textContent = Math.round(s[v.dataset.v] * 100) + '%');
     m.querySelectorAll('[data-k]').forEach(inp => {

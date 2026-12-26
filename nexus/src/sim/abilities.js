@@ -1,5 +1,5 @@
 // Special abilities and persistent area effects.
-import { ABILITIES, getDef } from '../data/index.js';
+import { ABILITIES, getDef, upgEff } from '../data/index.js';
 import { dist } from './util.js';
 import { moveTo, next, issue, recomputeSupply, speedOf } from './units.js';
 import * as Combat from './combat.js';
@@ -57,7 +57,7 @@ export function orderAbility(w, P, ents, c) {
   if (A.target === 'unit' && !tgt) { w.msg(P.id, 'Must target a unit', 'warn'); return; }
   if (tgt) { tx = tgt.x; tz = tgt.z; }
   // blink: all selected striders blink; other spells: single best caster
-  const list = ab === 'blink' ? ready : [ready.sort((a, b) => dist(a.x, a.z, tx, tz) - dist(b.x, b.z, tx, tz) - (b.en - a.en) * 0.05)[0]];
+  const list = (A.as || ab) === 'blink' ? ready : [ready.sort((a, b) => dist(a.x, a.z, tx, tz) - dist(b.x, b.z, tx, tz) - (b.en - a.en) * 0.05)[0]];
   for (const e of list) {
     const o = { type: 'ability', ab, x: tx, z: tz, target: tgt ? tgt.id : 0 };
     if (e.cat === 'building') { e.orders = [o]; updateAbilityOrder(w, e, o, 0); e.orders = []; }
@@ -88,7 +88,7 @@ export function doMerge(w, a, b) {
 function castInstant(w, e, ab) {
   const A = ABILITIES[ab];
   const t = w.time;
-  switch (ab) {
+  switch (A.as || ab) {
     case 'stim': {
       const cost = e.key === 'breacher' ? 20 : 10;
       if (e.hp <= cost) return;
@@ -104,6 +104,7 @@ function castInstant(w, e, ab) {
         if (!w.map.passableW(e.x, e.z)) { w.msg(e.owner, 'Cannot land here', 'warn'); return; }
       }
       const fast = w.players[e.owner].upgrades.dom_siege_tech ? 0.4 : 1;
+      if (A.as === 'siege' && e.mode && e.mode !== A.mode) return;
       e.transform = A.time * fast; e.transformTo = tgtMode; e.orders = []; e.path = null;
       w.events.push({ t: 'transform', id: e.id, to: tgtMode });
       break;
@@ -150,7 +151,7 @@ export function updateAbilityOrder(w, e, o, dt) {
   if (A.cd) e.abCd[o.ab] = t + A.cd;
   next(e);
   w.events.push({ t: 'ability', ab: o.ab, id: e.id, x: tx, z: tz, sx: e.x, sz: e.z, owner: e.owner, tid: tgt?.id });
-  switch (o.ab) {
+  switch (A.as || o.ab) {
     case 'blink': {
       const m = w.map;
       let bx = tx, bz = tz;
@@ -237,7 +238,7 @@ export function healerTick(w, e, dt) {
     t = null;
     let best = 0;
     for (const u of w.hash.query(e.x, e.z, h.range)) {
-      if (u.owner !== e.owner || u.cat !== 'unit' || u === e || !u.def.attrs.includes('bio') || u.hp >= u.maxHp) continue;
+      if (u.owner !== e.owner || u.cat !== 'unit' || u === e || !u.def.attrs.includes(h.attr || 'bio') || u.hp >= u.maxHp) continue;
       const miss = u.maxHp - u.hp; if (miss > best) { best = miss; t = u; }
     }
   }

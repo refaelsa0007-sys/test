@@ -1,7 +1,7 @@
 // Construction & production: placement rules (biomass, power fields, extractors, HQ
 // spacing), three faction construction styles, production queues, larva, research,
 // repair, rally points and biomass (creep) spread.
-import { getDef, upgradeCost, researchBuilding } from '../data/index.js';
+import { getDef, upgradeCost, researchBuilding, upgEff } from '../data/index.js';
 import { dist, distToRect } from './util.js';
 import { moveTo, next, issue, recomputeSupply, applyUnitUpgrades, isFlying } from './units.js';
 import * as Combat from './combat.js';
@@ -99,7 +99,7 @@ export function updateBuildOrder(w, u, o, dt) {
   w.pay(u.owner, def.cost);
   const b = w.spawnBuilding(u.owner, o.key, o.cx, o.cz, false);
   P.stats.built++;
-  w.events.push({ t: 'build_start', id: b.id, x: b.x, z: b.z, owner: u.owner, faction: P.faction });
+  w.events.push({ t: 'build_start', id: b.id, x: b.x, z: b.z, owner: u.owner, faction: P.faction, key: o.key, cost: def.cost });
   const style = P.F.build;
   if (style === 'stay') {
     b.builderId = u.id;
@@ -189,6 +189,7 @@ export function orderTrain(w, P, ents, key) {
     egg.cocoon = { into: def.id, t: 0, total: def.time, pair: !!def.pair, rally: h.rally };
     egg.hp = egg.maxHp = 200;
     P.supply += sup;
+    w.events.push({ t: 'purchase', player: P.id, kind: 'unit', key, cost, x: egg.x, z: egg.z, bid: h.id, time: def.time });
     return;
   }
   const prods = blds.filter(b => b.def.produce?.includes(key)).sort((a, b) => a.queue.length - b.queue.length);
@@ -196,7 +197,7 @@ export function orderTrain(w, P, ents, key) {
   const b = prods[0];
   if (b.queue.length >= 5) { w.msg(P.id, 'Production queue is full', 'warn'); return; }
   const sup = def ? def.supply : 0;
-  if (sup > 0 && P.supply + sup > P.cap) { w.msg(P.id, P.cap >= 200 ? 'Supply limit reached' : `Build more ${P.F.short === 'Astral' ? 'Conduits' : 'Supply Depots'}`, 'warn'); w.events.push({ t: 'error', player: P.id, kind: 'supply' }); return; }
+  if (sup > 0 && P.supply + sup > P.cap) { w.msg(P.id, P.cap >= 200 ? 'Supply limit reached' : `Build more ${(P.F.buildings[P.F.supply] || P.F.units[P.F.supply] || { name: "supply" }).name}s`, 'warn'); w.events.push({ t: 'error', player: P.id, kind: 'supply' }); return; }
   if (key === '$nuke' && (P.nukes >= 1 || b.queue.length)) { w.msg(P.id, 'A nuke is already armed', 'warn'); return; }
   const miss = w.missing(P.id, cost); if (miss) { w.msg(P.id, miss, 'warn'); w.events.push({ t: 'error', player: P.id }); return; }
   w.pay(P.id, cost);
@@ -204,6 +205,7 @@ export function orderTrain(w, P, ents, key) {
   if (b.key === 'gateway' && P.upgrades.ast_warp) time *= 0.7;
   b.queue.push({ kind: key === '$nuke' ? 'nuke' : 'unit', key, t: 0, total: time, cost, supply: sup });
   P.supply += sup;
+  w.events.push({ t: 'purchase', player: P.id, kind: key === '$nuke' ? 'nuke' : 'unit', key, cost, x: b.x, z: b.z, bid: b.id, time, queued: b.queue.length });
 }
 
 export function orderResearch(w, P, ents, key) {
@@ -219,6 +221,7 @@ export function orderResearch(w, P, ents, key) {
   w.pay(P.id, cost);
   P.researching[key] = true;
   b.queue.push({ kind: 'research', key, t: 0, total: u.time * (1 + lvl * 0.15), cost, supply: 0, level: lvl + 1 });
+  w.events.push({ t: 'purchase', player: P.id, kind: 'research', key, cost, x: b.x, z: b.z, bid: b.id, time: u.time * (1 + lvl * 0.15), level: lvl + 1 });
 }
 
 export function cancelQueue(w, P, b, index) {
@@ -307,6 +310,7 @@ export function updateBuilding(w, b, dt) {
   if (b.maxEn) b.en = Math.min(b.maxEn, b.en + 0.7875 * dt);
   if (b.maxSh && b.sh < b.maxSh && w.time - b.lastHit > 7) b.sh = Math.min(b.maxSh, b.sh + 2.2 * dt);
   if (b.faction === 'veyr' && b.hp < b.maxHp) b.hp = Math.min(b.maxHp, b.hp + 0.6 * dt);
+  else if (P.F.regen && b.hp < b.maxHp && w.time - (b.lastHit || 0) > P.F.regen.delay) b.hp = Math.min(b.maxHp, b.hp + P.F.regen.rate * 2 * upgEff(P, null, 'regen') * dt);
   b.unpowered = def.needsPower && !(w.tickN % 10 === b.id % 10 ? (b._pw = powered(w, b.owner, b.x, b.z)) : b._pw ?? true);
   // larva
   if (def.larva && b.larva < 3) { b.larvaT += dt; if (b.larvaT >= 11) { b.larvaT = 0; b.larva++; } }

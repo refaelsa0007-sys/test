@@ -1,6 +1,7 @@
 // Combat engine: targeting, ranges, weapon fire, projectiles, damage model
 // (shields -> armour -> health, bonus vs attributes, splash/line splash, bounce,
 // hardened shields, guardian field), retaliation and veterancy hooks.
+import { upgEff } from '../data/index.js';
 import { dist, distToRect } from './util.js';
 import { weaponsOf, atkSpeedMult, isCloaked } from './units.js';
 
@@ -39,7 +40,7 @@ export function rangeOf(w, e, wp) {
   if (e.key === 'spitter' && up.veyr_grooved) r += 1;
   if (e.key === 'lancer' && up.ast_lance) r += 2;
   if (e.cat === 'building' && up.dom_hisec) r += 1;
-  if (e.air && !MELEE.has(wp.fx)) r += 0;
+  if (e.cat === 'unit') r += upgEff(w.players[e.owner], e, 'range');
   return r;
 }
 export function inRange(w, e, t, wp) {
@@ -80,7 +81,7 @@ export function armorOf(w, t) {
   if (t.cat === 'building' && up.dom_hisec) a += 2;
   if (t.key === 'crusher' && up.veyr_chitin) a += 2;
   if (t.key === 'behemoth' && up.veyr_behemoth_armor) a += 2;
-  if (t.mode === 'siege') a += 0;
+  if (t.cat === 'unit') a += upgEff(p, t, 'armor');
   return a;
 }
 
@@ -92,6 +93,7 @@ export function weaponDamage(w, e, wp, t) {
   if (e.key === 'hellrunner' && p?.upgrades.dom_igniters && t.def.attrs.includes('light')) d += 8;
   if (e.buffs.align > w.time && t.def.attrs.includes('armored')) d += 10;
   if (wp.ramp) d += Math.min(3, e.rampStacks || 0) * 3;
+  if (p && e.cat === 'unit') d += upgEff(p, e, 'dmg');
   d *= 1 + 0.1 * (e.rank || 0);
   return d;
 }

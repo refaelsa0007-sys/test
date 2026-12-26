@@ -1,6 +1,6 @@
 // Unit behaviour: command execution, order state machine, movement & steering,
 // collision separation, supply, veterancy, unit stat modifiers.
-import { getDef, ABILITIES } from '../data/index.js';
+import { getDef, ABILITIES, upgEff } from '../data/index.js';
 import { dist, angleLerp, clamp, distToRect } from './util.js';
 import * as Combat from './combat.js';
 import * as Eco from './economy.js';
@@ -24,6 +24,7 @@ export function speedOf(w, e) {
   if (e.faction === 'dominion' && e.air && up.dom_servos) s *= 1.2;
   if (e.key === 'blademaster' && up.ast_dash) s *= 1.25;
   if (e.faction === 'astral' && e.air && up.ast_flux) s *= 1.2;
+  s *= upgEff(w.players[e.owner], e, 'speed');
   const b = e.buffs, t = w.time;
   if (b.stim > t) s *= 1.5;
   if (b.dash > t) s *= 2.2;
@@ -41,7 +42,12 @@ export function atkSpeedMult(w, e) {
   if (b.stim > t) m *= 1.5;
   if (b.overcharge > t) m *= 2;
   if (b.slow > t) m *= 0.5;
-  if (e.key === 'swarmling' && w.players[e.owner]?.upgrades.veyr_adrenal) m *= 1.4;
+  const P = w.players[e.owner];
+  if (e.key === 'swarmling' && P?.upgrades.veyr_adrenal) m *= 1.4;
+  if (P) {
+    m *= upgEff(P, e, 'atk');
+    if (P.F.rage && e.hp < e.maxHp * P.F.rage.below) m *= P.F.rage.mult;
+  }
   return m;
 }
 export function weaponsOf(e) {
@@ -54,6 +60,7 @@ export function applyUnitUpgrades(w, e) {
   const p = w.players[e.owner]; if (!p) return;
   let mh = e.def.hp;
   if (e.key === 'trooper' && p.upgrades.dom_combat_shields) mh += 15;
+  mh += upgEff(p, e, 'hp');
   mh *= 1 + 0.1 * e.rank;
   if (mh !== e.maxHp) { const r = e.hp / e.maxHp; e.maxHp = mh; e.hp = Math.min(mh, Math.max(1, r * mh)); }
 }
@@ -162,7 +169,7 @@ function smart(w, P, units, ents, c) {
     for (const u of units) {
       if (u === t) continue;
       if (u.def.worker && t.cat === 'building' && t.def.hq && u.carry) { issue(u, { type: 'return' }, q); continue; }
-      if (u.def.worker && P.faction === 'dominion' && t.cat === 'building' && !t.built) { issue(u, { type: 'construct', target: t.id }, q); continue; }
+      if (u.def.worker && P.F.build === 'stay' && t.cat === 'building' && !t.built) { issue(u, { type: 'construct', target: t.id }, q); continue; }
       if (u.def.abil.includes('repair') && t.hp < t.maxHp && (t.cat === 'building' || t.def.attrs.includes('mech')) && t.built !== false) { issue(u, { type: 'repair', target: t.id }, q); continue; }
       if (t.cat === 'unit' && u.key === 'psion' && t.key === 'psion') { issue(u, { type: 'follow', target: t.id }, q); continue; }
       others.push(u);
@@ -224,6 +231,7 @@ export function updateUnit(w, e, dt) {
   if (e.maxEn) e.en = Math.min(e.maxEn, e.en + 0.7875 * dt);
   if (e.maxSh && e.sh < e.maxSh && w.time - e.lastHit > 7) e.sh = Math.min(e.maxSh, e.sh + 2.2 * dt);
   if (e.faction === 'veyr' && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + (e.burrowed ? 3 : 0.4) * dt);
+  else if (e.hp < e.maxHp) { const F = w.players[e.owner]?.F; if (F?.regen && w.time - (e.lastHit || 0) > F.regen.delay) e.hp = Math.min(e.maxHp, e.hp + F.regen.rate * upgEff(w.players[e.owner], e, 'regen') * dt); }
   if (e.rank >= 2 && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + 0.3 * e.rank * dt);
   if (e.regenT > w.time) e.hp = Math.min(e.maxHp, e.hp + 7 * dt);
   if (e.cloakOn) { e.en -= 0.9 * dt; if (e.en <= 0) { e.en = 0; e.cloakOn = false; } }

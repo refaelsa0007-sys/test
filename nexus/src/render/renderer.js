@@ -9,10 +9,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { createModel, initMaterials, MATS, getModelData, PALETTES } from './models.js';
 import { buildTerrain, buildDecorations, buildSky, createFogTexture, FOG_UNIFORMS } from './terrain.js';
 import { Effects } from './effects.js';
-import { getDef } from '../data/index.js';
+import { getDef, FACTIONS, ABILITIES } from '../data/index.js';
+const FK = f => FACTIONS[f]?.fxKind || 'mech';
+const isBioF = f => !!FACTIONS[f]?.bio;
 import { isCloaked } from '../sim/units.js';
 
-const FX_COL = { dominion: 0xffb347, veyr: 0x9bff3a, astral: 0x52e2ff };
+const FX_COL = { dominion: 0xffb347, veyr: 0x9bff3a, astral: 0x52e2ff, synthara: 0x4dffd2, ashen: 0xff7a1a, verdant: 0x9dff6a };
 const PROJ_COL = { rocket: 0xffa050, missile: 0xffd080, shell: 0xffc060, artillery: 0xff9a40, plasma: 0x66d9ff, spine: 0xe0d0a0, acid: 0x9bff3a, glaive: 0xd070ff, brood: 0xb0ff60 };
 
 export class GameRenderer {
@@ -66,7 +68,7 @@ export class GameRenderer {
     this.resize();
   }
 
-  setOverlay(canvas) { this.overlay = canvas; this.octx = canvas.getContext('2d'); }
+  setOverlay(canvas) { this.overlay = canvas; this.octx = canvas.getContext('2d'); canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
 
   applySettings(s) {
     this.settings = s;
@@ -225,7 +227,7 @@ export class GameRenderer {
     const root = createModel(e.defId, teamHex, { shadows: this.settings.quality !== 'low' });
     const spec = root.userData.spec || {};
     const o = { root, e, defId: e.defId, spec, h: spec.h || 1.5, groups: root.userData.groups, y: null, face: e.facing, turret: 0, mode: e.mode, phase: Math.random() * 10, teamHex, cloak: false, owner: e.owner };
-    if (e.cat === 'building' && (e.faction === 'dominion' || e.faction === 'astral')) {
+    if (e.cat === 'building' && FACTIONS[e.faction] && FACTIONS[e.faction].build !== 'consume') {
       const s = e.size;
       const holo = new THREE.Mesh(new THREE.BoxGeometry(s * 0.95, spec.h || 2, s * 0.95, 3, 3, 3), MATS.holo);
       holo.position.y = (spec.h || 2) / 2; holo.visible = false; root.add(holo); o.holo = holo;
@@ -316,11 +318,11 @@ export class GameRenderer {
     if (e.cat === 'building') {
       const built = e.built;
       if (!built) {
-        if (e.faction === 'veyr') inner.scale.setScalar(0.25 + e.progress * 0.75);
+        if (FACTIONS[e.faction]?.build === 'consume') inner.scale.setScalar(0.25 + e.progress * 0.75);
         else inner.scale.set(1, Math.max(0.05, e.progress), 1);
         if (o.holo) o.holo.visible = true;
         if (Math.random() < dt * 8) {
-          const c = e.faction === 'astral' ? 0x52e2ff : e.faction === 'veyr' ? 0x9bff3a : 0xffc060;
+          const c = e.faction === 'dominion' ? 0xffc060 : FX_COL[e.faction] || 0xffc060;
           this.fx.sparks(x + (Math.random() - 0.5) * e.size, gy + o.h * e.progress, z + (Math.random() - 0.5) * e.size, 3, c, 3, 0.2, 0.4, 4);
         }
       } else if (o.wasBuilding !== built) { inner.scale.setScalar(1); if (o.holo) o.holo.visible = false; }
@@ -329,7 +331,7 @@ export class GameRenderer {
       if (e.queue && e.queue.length && built && Math.random() < dt * 2) this.fx.sparks(x, gy + o.h * 0.7, z, 2, FX_COL[e.faction] || 0xffffff, 2, 0.25, 0.6, -1);
       if (e.hp < e.maxHp * 0.5 && built && Math.random() < dt * (e.hp < e.maxHp * 0.25 ? 10 : 4)) {
         const fxX = x + (Math.random() - 0.5) * e.size * 0.6, fxZ = z + (Math.random() - 0.5) * e.size * 0.6;
-        if (e.faction === 'veyr') this.fx.sparks(fxX, gy + o.h * 0.5, fxZ, 1, 0x9bff3a, 1, 0.3, 0.8, 3);
+        if (isBioF(e.faction)) this.fx.sparks(fxX, gy + o.h * 0.5, fxZ, 1, FX_COL[e.faction], 1, 0.3, 0.8, 3);
         else { this.fx.smokePuff(fxX, gy + o.h * 0.8, fxZ, 1, 0.8, 2.5, 0.08, 1.8); if (e.hp < e.maxHp * 0.3) this.fx.fireball(fxX, gy + o.h * 0.6, fxZ, 0.25, 0xff6a20, 2); }
       }
       if (G.turret) this.aimTurret(o, e, dt);
@@ -395,7 +397,7 @@ export class GameRenderer {
       case 'hover': inner.rotation.z = Math.sin(t * 1.3 + o.phase) * 0.05; break;
     }
     if (G.siege) {
-      const target = e.mode === 'siege' ? 1 : 0;
+      const target = e.mode && e.mode !== 'ground' ? 1 : 0;
       o.siegeK = (o.siegeK ?? target) + (target - (o.siegeK ?? target)) * Math.min(1, dt * 2);
       G.siege.visible = o.siegeK > 0.05; G.siege.scale.setScalar(Math.max(0.01, o.siegeK));
       if (G.turret) G.turret.children.forEach(c => c.rotation.x = -o.siegeK * 0.25);
@@ -548,10 +550,10 @@ export class GameRenderer {
     const fx = this.fx, w = this.world;
     const y = w.map.heightAt(ev.x, ev.z);
     if (!this.visibleAt(ev.x, ev.z) && ev.owner !== this.pid) return;
-    switch (ev.ab) {
+    switch (ABILITIES[ev.ab]?.as || ev.ab) {
       case 'stim': fx.sparks(ev.x, y + 1, ev.z, 12, 0xff3030, 2, 0.25, 0.4, 0); break;
       case 'scan': fx.ring(ev.x, y, ev.z, 13, 0x6fd6ff, 1.2); fx.flash(ev.x, y + 6, ev.z, 0x6fd6ff, 30, 0.8, 30); break;
-      case 'tempest': case 'fungal': case 'timewarp': case 'guardian': case 'barrier': fx.ring(ev.x, y, ev.z, ev.ab === 'timewarp' ? 3.5 : 2.5, ev.ab === 'fungal' ? 0x9bff3a : ev.ab === 'barrier' ? 0x88ffcc : 0xb07bff, 0.5); break;
+      case 'tempest': case 'fungal': case 'timewarp': case 'guardian': case 'barrier': fx.ring(ev.x, y, ev.z, (ABILITIES[ev.ab]?.as || ev.ab) === 'timewarp' ? 3.5 : 2.5, (ABILITIES[ev.ab]?.as || ev.ab) === 'fungal' ? 0x9bff3a : (ABILITIES[ev.ab]?.as || ev.ab) === 'barrier' ? 0x88ffcc : 0xb07bff, 0.5); break;
       case 'transfuse': fx.sparks(ev.x, y + 1, ev.z, 20, 0x9bff3a, 2, 0.3, 0.7, -2); break;
       case 'chrono': fx.ring(ev.x, y + 2, ev.z, 3, 0x52e2ff, 0.8); break;
       case 'recall': fx.ring(ev.sx, w.map.heightAt(ev.sx, ev.sz), ev.sz, 6.5, 0x52e2ff, 0.8); break;
@@ -566,7 +568,7 @@ export class GameRenderer {
     if (!visible) { return; }
     const gy = this.world.map.heightAt(ev.x, ev.z);
     const r = Math.max(0.5, ev.r || 0.5);
-    const kind = ev.cat === 'building' ? 'building' : ev.air ? 'air' : ev.faction === 'veyr' ? 'bio' : ev.faction === 'astral' ? 'energy' : ev.defId?.includes('trooper') || ev.defId?.includes('breacher') || ev.defId?.includes('medic') || ev.defId?.includes('spectre') || ev.defId?.includes('engineer') ? 'inf' : 'mech';
+    const kind = ev.cat === 'building' ? 'building' : ev.air ? 'air' : FK(ev.faction) !== 'mech' ? FK(ev.faction) : getDef(ev.defId)?.attrs.includes('bio') ? 'inf' : ev.defId?.includes('trooper') || ev.defId?.includes('breacher') || ev.defId?.includes('medic') || ev.defId?.includes('spectre') || ev.defId?.includes('engineer') ? 'inf' : 'mech';
     if (ev.cat === 'resource') { if (o) { this.scene.remove(o.root); this.objs.delete(ev.id); } return; }
     if (o) {
       this.objs.delete(ev.id);
@@ -575,11 +577,11 @@ export class GameRenderer {
     }
     const y = o ? o.root.position.y + o.h * 0.4 : gy + 0.5;
     if (kind === 'building') {
-      this.fx.explosion(ev.x, gy + 1, ev.z, r * 0.9, ev.faction === 'veyr' ? 'bio' : ev.faction === 'astral' ? 'energy' : 'mech', true);
+      this.fx.explosion(ev.x, gy + 1, ev.z, r * 0.9, FK(ev.faction), true);
       if (ev.faction !== 'dominion') this.fx.explosion(ev.x, gy + 1, ev.z, r * 0.8, 'mech', true);
       if (audio) audio.explosion(this.audioPos(ev.x, ev.z), 1.4);
     } else if (kind === 'air') {
-      this.fx.explosion(ev.x, y, ev.z, r * 0.8, ev.faction === 'veyr' ? 'bio' : 'mech', false);
+      this.fx.explosion(ev.x, y, ev.z, r * 0.8, FK(ev.faction) === 'bio' ? 'bio' : 'mech', false);
       if (audio) audio.explosion(this.audioPos(ev.x, ev.z), 0.7);
     } else {
       this.fx.explosion(ev.x, y, ev.z, r * (kind === 'inf' ? 0.5 : 1), kind === 'inf' ? 'bio' : kind, r > 0.9);
@@ -781,6 +783,92 @@ export class GameRenderer {
       if (e.maxEn && own) { ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(x0 - 1, y0 + bh + 1, bw + 2, bh - 1); ctx.fillStyle = '#d070ff'; ctx.fillRect(x0, y0 + bh + 1.5, bw * e.en / e.maxEn, bh - 2); }
       if (e.cat === 'building' && !e.built) { ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(x0 - 1, y0 + bh + 2, bw + 2, bh); ctx.fillStyle = '#ffd34a'; ctx.fillRect(x0, y0 + bh + 2.5, bw * e.progress, bh - 1); }
       if (e.rank) { ctx.fillStyle = '#ffd34a'; ctx.font = `bold ${Math.round(10 * Math.max(0.8, scale))}px sans-serif`; ctx.fillText('▲'.repeat(e.rank), x0 + bw + 3, y0 + bh); }
+    }
+    if (!this.spectate) { this.drawOrderLines(ctx); this.drawProduction(ctx); }
+    this.drawFloaters(ctx);
+  }
+
+  // ------------------------------------------------------------------ action feedback
+  // Floating world-space text: purchases, plunder, salvage, units ready.
+  addFloat(x, z, text, color = '#ffd34a', opts = {}) {
+    this.floaters = this.floaters || [];
+    if (this.floaters.length > 60) this.floaters.shift();
+    this.floaters.push({ x, z, y: opts.y ?? 2.5, text, color, t: 0, dur: opts.dur || 1.8, big: !!opts.big, img: opts.img || null });
+  }
+  drawFloaters(ctx) {
+    if (!this.floaters || !this.floaters.length) return;
+    const now = performance.now() / 1000, dt = Math.min(0.1, now - (this._flT || now)); this._flT = now;
+    const m = this.world.map;
+    this.floaters = this.floaters.filter(f => (f.t += dt) < f.dur);
+    ctx.textAlign = 'center';
+    for (const f of this.floaters) {
+      const k = f.t / f.dur;
+      const sp = this.project(f.x, m.heightAt(f.x, f.z) + f.y + k * 2.2, f.z);
+      if (sp.z > 1) continue;
+      ctx.globalAlpha = k < 0.15 ? k / 0.15 : 1 - Math.max(0, (k - 0.6) / 0.4);
+      const fs = f.big ? 17 : 14;
+      ctx.font = `bold ${fs}px "Segoe UI", sans-serif`;
+      let tx = sp.x;
+      if (f.img && f.img.complete) { const iw = fs + 6, tw = ctx.measureText(f.text).width; ctx.drawImage(f.img, sp.x - (tw + iw) / 2 - 2, sp.y - fs - 2, iw, iw); tx = sp.x + iw / 2; }
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(f.text, tx, sp.y);
+      ctx.fillStyle = f.color; ctx.fillText(f.text, tx, sp.y);
+    }
+    ctx.globalAlpha = 1; ctx.textAlign = 'left';
+  }
+  iconImg(defId, teamHex) {
+    this._iconImgs = this._iconImgs || new Map();
+    const k = defId + '|' + teamHex;
+    let im = this._iconImgs.get(k);
+    if (!im) { im = new Image(); im.src = this.icon(defId, teamHex); this._iconImgs.set(k, im); }
+    return im;
+  }
+  // Order lines from each selected own unit through its queued waypoints.
+  drawOrderLines(ctx) {
+    const w = this.world, m = w.map;
+    const COL = { move: '#40ff70', amove: '#ff5040', attack: '#ff5040', patrol: '#ffd040', gather: '#ffe040', return: '#ffe040', build: '#40c8ff', construct: '#40c8ff', repair: '#40c8ff', follow: '#40ff70', ability: '#d070ff' };
+    let n = 0;
+    ctx.lineWidth = 1.6;
+    for (const id of this.selected) {
+      const e = w.get(id);
+      if (!e || e.cat !== 'unit' || e.owner !== this.pid || !e.orders || !e.orders.length) continue;
+      if (++n > 80) break;
+      const o0 = this.objs.get(e.id); if (!o0) continue;
+      let p = this.project(o0.root.position.x, o0.root.position.y + 0.15, o0.root.position.z);
+      for (const o of e.orders.slice(0, 6)) {
+        let x, z;
+        if (o.target) { const t = w.get(o.target); if (!t) break; x = t.x; z = t.z; }
+        else if (o.x !== undefined) { x = o.x; z = o.z; }
+        else if (o.cx !== undefined) { const d = e.def && o.key ? w.players[e.owner].F.buildings[o.key] : null; const s = d ? d.size : 2; x = o.cx + s / 2; z = o.cz + s / 2; }
+        else break;
+        const q = this.project(x, m.heightAt(x, z) + 0.15, z);
+        if (q.z > 1 || p.z > 1) { p = q; continue; }
+        ctx.strokeStyle = COL[o.type] || '#40ff70'; ctx.globalAlpha = 0.75;
+        ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+        ctx.setLineDash([]); ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.arc(q.x, q.y, 3.2, 0, 7); ctx.fill();
+        p = q;
+      }
+    }
+    ctx.globalAlpha = 1; ctx.setLineDash([]);
+  }
+  // Production badges over own structures: what is being built/trained/researched and progress.
+  drawProduction(ctx) {
+    const w = this.world, P = w.players[this.pid]; if (!P) return;
+    const scale = Math.max(0.7, Math.min(1.3, 42 / this.cam.dist));
+    for (const o of this.objs.values()) {
+      const b = o.e;
+      if (!b || b.dead || b.owner !== this.pid || b.cat !== 'building' || !o.root.visible) continue;
+      const q = b.queue && b.queue[0];
+      if (!q || !b.built) continue;
+      const sp = this.project(o.root.position.x, o.root.position.y + o.h + 0.9, o.root.position.z);
+      if (sp.z > 1 || sp.x < -40 || sp.y < -40 || sp.x > window.innerWidth + 40 || sp.y > window.innerHeight) continue;
+      const s = Math.round(26 * scale), x0 = sp.x - s / 2, y0 = sp.y - s - 6;
+      ctx.fillStyle = 'rgba(6,14,26,0.82)'; ctx.fillRect(x0 - 3, y0 - 3, s + 6, s + 12);
+      ctx.strokeStyle = q.kind === 'research' ? '#d070ff' : '#ffd34a'; ctx.lineWidth = 1.5; ctx.strokeRect(x0 - 3, y0 - 3, s + 6, s + 12);
+      if (q.kind === 'unit' && P.F.units[q.key]) { const im = this.iconImg(P.F.units[q.key].id, P.color.hex); if (im.complete) ctx.drawImage(im, x0, y0, s, s); }
+      else { ctx.fillStyle = q.kind === 'research' ? '#d070ff' : '#ff6040'; ctx.font = `bold ${Math.round(s * 0.6)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText(q.kind === 'research' ? '⚗' : '☢', sp.x, y0 + s * 0.72); ctx.textAlign = 'left'; }
+      ctx.fillStyle = 'rgba(0,0,0,.8)'; ctx.fillRect(x0, y0 + s + 2, s, 4);
+      ctx.fillStyle = q.kind === 'research' ? '#d070ff' : '#ffd34a'; ctx.fillRect(x0, y0 + s + 2, s * Math.min(1, q.t / q.total), 4);
+      if (b.queue.length > 1) { ctx.font = `bold ${Math.round(11 * scale)}px sans-serif`; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 3; const t = '+' + (b.queue.length - 1); ctx.strokeText(t, x0 + s + 5, y0 + 11); ctx.fillText(t, x0 + s + 5, y0 + 11); }
     }
   }
 
