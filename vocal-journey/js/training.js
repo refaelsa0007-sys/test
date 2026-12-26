@@ -297,8 +297,15 @@
       } else if (r.octaveShift && !b.octaved) {
         // Follow the singer's own octave when the exercise still fits their range.
         b.octaved = true;
-        const to = L.root + 12 * r.octaveShift;
+        const R = this.store.data.range;
+        let to = L.root + 12 * r.octaveShift;
         L.mark('no');
+        if (R.source === 'auto') {               // no range chosen: adopt the octave they sang in
+          const k = clamp(Math.sign(r.octaveShift) + (R.low < 48 ? -1 : R.low > 48 ? 1 : 0), -1, 1);
+          this.store.autoOctave(k);
+          Object.assign(L, VJ.rootLimits(b.ex, this.store.data.range));
+          to = clamp(to, L.floor, L.ceil);
+        }
         if (to >= L.floor && to <= L.ceil) { L.start = to; L.go(to); d = { octave: true }; } else { L.go(L.root); d = { retry: true }; }
       } else d = r.ok ? L.succeed(b.used / b.budget) : L.fail(r.noVoice);
       await this.apply(b, L, d, r);

@@ -17,7 +17,7 @@
       ${r && html`<div className="row"><label className="field" style=${{ flex: 1 }}>Lowest easy note<select id="r-low" value=${r.low} onChange=${e => store.setRange(+e.target.value, Math.max(r.high, +e.target.value + 7), 'manual')}>${noteOptions(33, 72)}</select></label><label className="field" style=${{ flex: 1 }}>Highest easy note<select id="r-high" value=${r.high} onChange=${e => store.setRange(Math.min(r.low, +e.target.value - 7), +e.target.value, 'manual')}>${noteOptions(45, 88)}</select></label></div>`}</div>`;
   };
 
-  const Home = ({ go, start, calibrate }) => {
+  const Home = ({ go, start }) => {
     const D = useStore(), s = D.settings, r = D.range, m = VJ.MODES.find(x => x.id === s.mode) || VJ.MODES[0], lv = VJ.levelOf(D.xp), st = store.streak();
     const plan = useMemo(() => r && !m.view ? VJ.buildPlan(store, { mode: m.id, minutes: s.minutes }) : null, [r, m.id, s.minutes, s.difficulty, D.sessions.length]);
     const today = D.days[VJ.dayKey()];
@@ -26,15 +26,14 @@
         <p className="dim">${plan && plan.weak ? `Recent sessions show ${plan.weak.area} is your next win, so today’s plan leans that way.` : 'The piano plays a phrase, you sing it back, and your pitch is measured note by note.'}</p></div>
         <div className="stack" style=${{ gap: 12 }}>
           <${Seg} label="Session length" value=${s.minutes} options=${[5, 10, 15, 20].map(n => [n, n + ' min'])} onChange=${v => store.set({ minutes: v })} />
-          <button className="primary big" onClick=${() => r ? start({ mode: m.view ? 'warmup' : m.id, minutes: s.minutes, plan }) : calibrate()}>${r ? `Start ${m.name.toLowerCase()}` : 'Find my vocal range'}</button></div></div>
+          <button className="primary big" onClick=${() => start({ mode: m.view ? 'warmup' : m.id, minutes: s.minutes, plan })}>Start ${m.view ? 'daily warmup' : m.name.toLowerCase()}</button></div></div>
       <${Piano} playing=${() => preview.now()} />
-      ${!r && html`<div className="panel stack" style=${{ marginTop: 18 }}><h2>First, where is your voice comfortable?</h2><p className="dim">Exercises never leave this range.</p><${RangePicker} onCalibrate=${calibrate} /></div>`}
       <h2 style=${{ margin: '28px 0 12px' }}>What to work on</h2>
       <div className="modes">${VJ.MODES.map(x => html`<button className="mode" key=${x.id} aria-pressed=${x.id === m.id} onClick=${() => x.view ? go(x.view) : store.set({ mode: x.id })}><b>${x.name}</b><span>${x.desc}</span></button>`)}</div>
       <div className="cols" style=${{ marginTop: 22 }}>
-        ${plan ? html`<div className="panel"><h2>Your ${s.minutes}-minute plan</h2><ul className="plan" style=${{ marginTop: 10 }}>${plan.blocks.map((b, i) => html`<li key=${i}><span>${b.role === 'rest' ? html`<span className="dim">Rest</span>` : b.ex.name}</span><span className="dim small">${b.role === 'rest' ? '' : { warmup: 'Warmup', main: VJ.CATEGORIES[b.ex.cat], cooldown: 'Cooldown' }[b.role] + ', '}${mins(b.budget)}</span></li>`)}</ul></div>` : html`<div className="panel"><h2>Your plan</h2><p className="dim">Set your comfortable range to see today’s exercises.</p></div>`}
+        ${plan ? html`<div className="panel"><h2>Your ${s.minutes}-minute plan</h2><ul className="plan" style=${{ marginTop: 10 }}>${plan.blocks.map((b, i) => html`<li key=${i}><span>${b.role === 'rest' ? html`<span className="dim">Rest</span>` : b.ex.name}</span><span className="dim small">${b.role === 'rest' ? '' : { warmup: 'Warmup', main: VJ.CATEGORIES[b.ex.cat], cooldown: 'Cooldown' }[b.role] + ', '}${mins(b.budget)}</span></li>`)}</ul></div>` : html`<div className="panel"><h2>Your plan</h2><p className="dim">Pick a mode above to see today’s exercises.</p></div>`}
         <div className="panel stack"><h2>Level ${lv.level}: ${lv.name}</h2><div className="bar"><i style=${{ width: lv.frac * 100 + '%' }}></i></div><p className="dim">${D.xp} XP, ${lv.to - D.xp} to the next level</p>
-          <p>${st ? `${st}-day streak` : 'Practice today to start a streak'}</p>${r && html`<div className="row between"><p>Comfortable range: ${noteName(r.low)} to ${noteName(r.high)}</p><button onClick=${calibrate}>Measure</button></div>`}
+          <p>${st ? `${st}-day streak` : 'Practice today to start a streak'}</p>${r.source !== 'auto' && html`<p>Comfortable range: ${noteName(r.low)} to ${noteName(r.high)}</p>`}
           ${D.sessions.length > 0 && html`<button onClick=${() => go('progress')}>See progress</button>`}</div></div></div>`;
   };
 
@@ -46,7 +45,7 @@
       <div className="chips">${cats.map(c => html`<button key=${c} aria-pressed=${c === cat} onClick=${() => setCat(c)}>${c === 'all' ? `All ${all.length}` : VJ.CATEGORIES[c]}</button>`)}</div>
       <div className="grid">${list.map(e => { const fits = !r || VJ.fits(e, r), st = D.ex[e.id]; return html`<div className="card" key=${e.id}><div><div className="row between"><h3>${e.name}</h3><span className="dim small">${st ? `Best ${st.best}` : VJ.LEVELS[e.level]}</span></div><p className="dim small">${e.syl.map(showSyl).join(' ')} · ${e.span} semitone${e.span === 1 ? '' : 's'} · ${e.art}</p></div><${Shape} ex=${e} /><p className="small">${fits ? e.tip : `Needs ${e.span} semitones. Your saved range has ${r.high - r.low}.`}</p>
         <div className="row"><button onClick=${() => preview.play(e, comfortableRoot(e))}>Hear it</button>${e.cat === 'custom' && html`<button onClick=${() => edit(e)}>Edit</button>`}<button className="primary" disabled=${!fits || !r} onClick=${() => start({ exercise: e, minutes: 5 })}>Practice</button></div></div>`; })}</div>
-      ${!list.length && html`<p className="dim">Nothing matches that search.</p>`}${!r && html`<p>Set your comfortable range on the Train page to unlock practice.</p>`}</div>`;
+      ${!list.length && html`<p className="dim">Nothing matches that search.</p>`}</div>`;
   };
 
   const FreePiano = ({ onError }) => {
@@ -110,7 +109,7 @@
     const D = useStore(), s = D.settings, set = p => store.set(p), [msg, setMsg] = useState(''), [txt, setTxt] = useState(''), [sure, setSure] = useState(false);
     const copy = async () => { const t = store.exportText(); try { await navigator.clipboard.writeText(t); setMsg('Backup copied.'); } catch { setTxt(t); setMsg('Copy the text below.'); } };
     return html`<div className="stack" style=${{ gap: 18 }}><h1>Settings</h1><div className="cols">
-      <div className="panel stack"><h2>Comfortable range</h2><${RangePicker} onCalibrate=${calibrate} /><${Slider} id="s-off" label="Starting key" value=${s.startOffset} show=${s.startOffset === 0 ? 'Automatic' : `${s.startOffset > 0 ? '+' : '−'}${Math.abs(s.startOffset)} semitones`} min=${-6} max=${6} step=${1} onChange=${v => set({ startOffset: v })} /></div>
+      <div className="panel stack"><h2>Comfortable range</h2><p className="dim">Optional. ${s && D.range.source === 'auto' ? 'Right now the app starts in the middle and follows your octave.' : 'Exercises stay inside this range.'}</p><${RangePicker} onCalibrate=${calibrate} /><${Slider} id="s-off" label="Starting key" value=${s.startOffset} show=${s.startOffset === 0 ? 'Automatic' : `${s.startOffset > 0 ? '+' : '−'}${Math.abs(s.startOffset)} semitones`} min=${-6} max=${6} step=${1} onChange=${v => set({ startOffset: v })} /></div>
       <div className="panel stack"><h2>Training</h2><div><p className="dim small" style=${{ marginBottom: 6 }}>Difficulty and scoring</p><${Seg} label="Difficulty" value=${s.difficulty} options=${Object.entries(VJ.DIFFICULTY).map(([k, v]) => [k, v.name])} onChange=${v => set({ difficulty: v })} /></div>
         <div><p className="dim small" style=${{ marginBottom: 6 }}>Syllables</p><${Seg} label="Syllables" value=${s.sylMode} options=${[['auto', 'Automatic'], ['manual', 'I choose']]} onChange=${v => set({ sylMode: v })} /></div>
         ${s.sylMode === 'manual' && html`<label className="field">Sing everything on<select id="s-syl" value=${s.syl} onChange=${e => set({ syl: e.target.value })}>${Object.keys(VJ.SYLLABLES).filter(x => x !== 'BRR').map(x => html`<option key=${x} value=${x}>${x === 'HUM' ? 'Humming' : x}</option>`)}</select></label>`}
@@ -147,7 +146,7 @@
     };
     const start = opt => { if (!opt) return go('train'); if (!store.data.range) return go('train'); if (!busy) launch(opt, true); };
     const micErr = e => { setCal(false); setErr({ ...VJ.micProblem(e) }); }, calibrate = () => setCal(true);
-    const V = { train: html`<${Home} ...${{ go, start, calibrate }} />`, exercises: html`<${Exercises} start=${start} edit=${e => { setDraft(e); go('builder'); }} />`, piano: html`<${FreePiano} onError=${micErr} />`, builder: html`<${Builder} ...${{ draft, setDraft, start, go }} />`, progress: html`<${Progress} start=${start} />`, setup: html`<${Settings} calibrate=${calibrate} standalone=${dl} />` };
+    const V = { train: html`<${Home} ...${{ go, start }} />`, exercises: html`<${Exercises} start=${start} edit=${e => { setDraft(e); go('builder'); }} />`, piano: html`<${FreePiano} onError=${micErr} />`, builder: html`<${Builder} ...${{ draft, setDraft, start, go }} />`, progress: html`<${Progress} start=${start} />`, setup: html`<${Settings} calibrate=${calibrate} standalone=${dl} />` };
     return html`<div className="app">
       <header className="top"><button className="brand" onClick=${() => go('train')}>Vocal Journey</button><nav className="nav" aria-label="Main">${VIEWS.map(([k, t]) => html`<button key=${k} aria-current=${view === k && !report ? 'page' : undefined} onClick=${() => go(k)}>${t}</button>`)}</nav><button className="quiet" onClick=${() => go('setup')}>Settings</button><claude-share></claude-share></header>
       <main>${report ? html`<${Report} r=${report} onClose=${() => go('train')} onAgain=${() => start({ ...last.current, plan: null })} onStart=${start} />` : V[view]}</main>

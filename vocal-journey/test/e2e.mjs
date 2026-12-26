@@ -9,7 +9,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const part = process.argv[2];
 if (!part) {
   const { spawn } = await import('node:child_process');
-  const codes = await Promise.all(['calibration', 'session', 'flow', 'pages', 'phone'].map(n => new Promise(r => spawn(process.execPath, [process.argv[1], n], { stdio: 'inherit', timeout: 100000 }).on('exit', c => r(c)))));
+  const codes = await Promise.all(['instant', 'calibration', 'session', 'flow', 'pages', 'phone'].map(n => new Promise(r => spawn(process.execPath, [process.argv[1], n], { stdio: 'inherit', timeout: 100000 }).on('exit', c => r(c)))));
   process.exit(codes.some(c => c !== 0) ? 1 : 0);
 }
 const out = process.env.SHOTS || 'test-shots'; mkdirSync(out, { recursive: true });
@@ -40,14 +40,26 @@ const noOverflow = async (p, name) => { const w = await p.evaluate(() => [docume
 
 // Independent parts. The runner below starts each one in its own process, in parallel.
 const parts = {
+  // A new visitor presses Start and sings an octave higher: no set-up, and the app follows.
+  async instant() {
+    const p = await open({ width: 1200, height: 860 });
+    await p.evaluate(() => { VJ.store.set({ speech: false, tempo: 1.5 }); window.__cents = 1200; });
+    await p.getByRole('button', { name: 'Start daily warmup' }).click();
+    await p.waitForFunction(() => VJ.runner?.attempts.length >= 1, null, { timeout: 25000 });
+    await p.evaluate(() => { window.__cents = 0; });
+    await p.waitForFunction(() => VJ.runner.attempts.length >= 2, null, { timeout: 25000 });
+    const a = await p.evaluate(() => ({ range: VJ.store.data.range, at: VJ.runner.attempts.map(a => [a.root, a.result.octaveShift, a.result.ok]) }));
+    console.log(JSON.stringify(a)); assert.equal(a.range.low, 55); assert.equal(a.at[0][1], 1); assert.ok(a.at[1][0] > a.at[0][0] + 6 && a.at[1][2]);
+    assert.deepEqual(p.errs, []);
+  },
   async calibration() {
     const p = await open({ width: 1200, height: 860 });
     await p.screenshot({ path: out + '/home-first.png' });
-    await p.getByRole('button', { name: 'Middle', exact: true }).click();
+    await p.evaluate(() => { location.hash = 'setup'; });
     await p.evaluate(() => { VJ.store.set({ speech: false, tempo: 1.5, minutes: 5 }); });
 
     // Calibration measures the notes actually sung.
-    await p.getByRole('button', { name: 'Measure', exact: true }).click();
+    await p.getByRole('button', { name: 'Measure with the microphone' }).click();
     await p.getByRole('button', { name: 'Start listening' }).click();
     await p.waitForTimeout(2500); await p.evaluate(() => __sing(57, 1.6));
     await p.getByText('Going down').waitFor({ timeout: 5000 });

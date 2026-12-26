@@ -5,9 +5,13 @@
   VJ.dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const shiftDay = n => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d; };
 
+  // Used until the singer measures or picks a range. Follows their octave (see training.js).
+  VJ.AUTO_RANGE = { '-1': [43, 62], 0: [48, 67], 1: [55, 74] };
+  const autoRange = k => ({ low: VJ.AUTO_RANGE[k][0], high: VJ.AUTO_RANGE[k][1], source: 'auto' });
+
   const fresh = () => ({
     settings: { mode: 'warmup', minutes: 10, difficulty: 'steady', tempo: 1, volume: 0.75, speech: true, metronome: true, sensitivity: 0.5, latency: 0, sylMode: 'auto', syl: 'MA', startOffset: 0 },
-    range: null, rangeHistory: [], xp: 0, sessions: [], ex: {}, days: {}, badges: {}, custom: [], modes: {},
+    range: autoRange(0), rangeHistory: [], xp: 0, sessions: [], ex: {}, days: {}, badges: {}, custom: [], modes: {},
     best: { low: null, high: null, accuracy: 0, session: 0, keys: 0, streak: 0, memory: 0, reps: 0 },
   });
 
@@ -49,7 +53,7 @@
     merge(x) {
       const f = fresh();
       if (!x || typeof x !== 'object' || Array.isArray(x)) return f;
-      const out = { ...f, ...x, settings: { ...f.settings, ...x.settings }, best: { ...f.best, ...x.best } };
+      const out = { ...f, ...x, settings: { ...f.settings, ...x.settings }, best: { ...f.best, ...x.best }, range: x.range || f.range };
       out.custom = (Array.isArray(out.custom) ? out.custom : []).filter(c => c && Array.isArray(c.steps) && Array.isArray(c.syl)).map(c => ({ ...c, ...VJ.makeExercise(c.id, String(c.name), 'custom', 1, +c.bpm || 90, c.art in { legato: 1, normal: 1, staccato: 1, sustain: 1 } ? c.art : 'normal', c.steps, c.syl.join(' '), 'Your own pattern.') }));
       return out;
     }
@@ -60,6 +64,7 @@
     importText(t) { const x = JSON.parse(t); if (!x || !x.settings || !Array.isArray(x.sessions)) throw new Error('That is not a Vocal Journey backup.'); this.data = this.merge(x); this.save(); }
     reset() { this.data = fresh(); this.save(); }
 
+    autoOctave(k) { this.data.range = autoRange(k); this.save(); }
     setRange(low, high, source) {
       this.data.range = { low, high, source };
       const h = this.data.rangeHistory, day = VJ.dayKey();
