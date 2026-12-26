@@ -111,6 +111,7 @@ const parts = {
     await p.waitForFunction(() => VJ.runner.attempts.length >= 1, null, { timeout: 9000 });
     await p.screenshot({ path: out + '/review.png' });
     await p.waitForFunction(() => VJ.runner.attempts.length >= 3, null, { timeout: 40000 });
+    console.log('seconds for three keys', await p.evaluate(() => Math.round(VJ.runner.seconds)));
     let a = await p.evaluate(() => ({ path: VJ.mic.path, lat: VJ.runner.latency, at: VJ.runner.attempts.map(a => [a.root, a.result.ok, Math.round(a.result.overall), Math.round(a.result.pitch), Math.round(a.result.timing), +a.result.lag.toFixed(3), Math.round(a.result.avgCents)]) }));
     console.log(JSON.stringify(a));
     assert.ok(a.at.every(x => x[1] && x[2] > 85)); assert.ok(a.at[1][0] === a.at[0][0] + 1 && a.at[2][0] === a.at[1][0] + 1);
@@ -142,7 +143,7 @@ const parts = {
     assert.ok(sawRest); await p.getByRole('heading', { name: 'Session finished' }).waitFor(); console.log('ok full plan');
     // Denied microphone: explained, with an unscored route.
     await p.evaluate(() => { window.__deny = true; }); await p.getByRole('button', { name: 'Done' }).click(); await p.getByRole('button', { name: /^Start/ }).click(); await p.getByText('Microphone is not available here').waitFor(); await p.screenshot({ path: out + '/denied.png' });
-    await p.getByRole('button', { name: 'Practice without scoring' }).click(); await p.waitForFunction(() => VJ.runner.state.phase === 'self', null, { timeout: 30000 }); await p.getByRole('button', { name: 'Good, next key' }).click(); await p.waitForFunction(() => VJ.runner.state.phase === 'demo', null, { timeout: 8000 }); await p.getByRole('button', { name: 'End' }).click(); console.log('ok denied');
+    await p.getByRole('button', { name: 'Practice without scoring' }).click(); await p.waitForFunction(() => VJ.runner.state.phase === 'self', null, { timeout: 30000 }); await p.getByRole('button', { name: 'Good, next key' }).click(); await p.waitForFunction(() => VJ.runner.state.phase === 'ready', null, { timeout: 8000 }); await p.getByRole('button', { name: 'End' }).click(); console.log('ok denied');
     assert.deepEqual(p.errs, []);
   },
   async pages() {

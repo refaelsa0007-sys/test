@@ -52,3 +52,15 @@ test('ear questions are valid at every level and sung targets stay in range', ()
   }
   const s = { level: 1, run: 0 }; [1, 1, 1].forEach(() => VJ.earStep(s, true, 5)); assert.equal(s.level, 2); [1, 1].forEach(() => VJ.earStep(s, false, 5)); assert.equal(s.level, 1);
 });
+test('in a normal session each exercise really travels through keys', () => {
+  for (const [lo, hi] of [[48, 67], [43, 62], [50, 72]]) for (const minutes of [5, 10, 15, 20]) for (const mode of ['warmup', 'pitch', 'lower', 'sustain']) {
+    const st = setup(lo, hi), plan = VJ.buildPlan(st, { mode, minutes });
+    for (const b of plan.blocks.filter(b => b.role === 'main')) {
+      const L = new VJ.KeyLadder(b, st.data.range, st.settings), beats = b.ex.steps.reduce((s, x) => s + x.beats, 0), beat = 60 / b.ex.bpm, keys = new Set([L.root]);
+      let used = 8 + beats * beat;
+      while (!L.done) { used += (4 + beats) * beat + 1.7; L.succeed(used / b.budget); if (!L.done) keys.add(L.root); }
+      const room = Math.abs(L.outLimit - L.start) + 1;
+      assert.ok(keys.size >= Math.min(room, 5), `${mode} ${minutes} ${b.ex.id}: ${keys.size} keys of ${room}, budget ${Math.round(b.budget)}`);
+    }
+  }
+});

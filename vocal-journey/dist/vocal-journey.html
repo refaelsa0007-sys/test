@@ -1377,9 +1377,9 @@ globalThis.VJ = globalThis.VJ || {};
     const sec = minutes * 60, blocks = [];
     if (exercise) blocks.push({ role: 'main', ex: exercise, budget: sec, rotate: exercise.rotateSyl });
     else {
-      const [nw, nm, rest] = { 5: [1, 2, 0], 10: [2, 3, 25], 15: [2, 4, 30], 20: [3, 5, 30] }[minutes] || [2, 3, 25];
+      const [nw, nm, rest] = { 5: [1, 1, 0], 10: [1, 3, 25], 15: [2, 3, 30], 20: [2, 4, 30] }[minutes] || [1, 3, 25];
       const cool = minutes >= 15 ? 80 : 45, work = sec - cool - rest * (minutes >= 15 ? 2 : 1) - 20;
-      const wb = work * 0.3 / nw, mb = work * 0.7 / nm;
+      const wb = work * 0.2 / nw, mb = work * 0.8 / nm;
       for (let i = 0; i < nw; i++) { const e = take(i % 2 ? ['trill', 'scale'] : ['hum', 'trill'], 1); if (e) blocks.push({ role: 'warmup', ex: e, budget: wb, place: 0.2 }); }
       const main = [];
       for (let i = 0; i < nm; i++) {
@@ -1417,7 +1417,7 @@ globalThis.VJ = globalThis.VJ || {};
       const ease = settings.difficulty === 'gentle' ? 1 : 0;
       Object.assign(this, VJ.rootLimits(block.ex, range));
       if (this.ceil - this.floor > 4) { this.ceil -= ease; this.floor += ease; }
-      const p = block.place ?? 0.3;
+      const p = block.place ?? 0.1;   // start low, leaving room to climb
       this.root = this.start = clamp(Math.round(this.floor + (this.ceil - this.floor) * p) + (settings.startOffset || 0), this.floor, this.ceil);
       this.sign = block.mirror ? -1 : 1; this.leg = 'out'; this.oneWay = !!block.oneWay; this.explore = !!block.explore;
       this.attempt = 0; this.slow = 1; this.done = false; this.quiet = 0; this.wins = 0;
@@ -1433,7 +1433,7 @@ globalThis.VJ = globalThis.VJ || {};
     succeed(fraction) {
       this.mark('ok'); this.wins++; this.attempt = 0; this.quiet = 0;
       if (this.leg === 'out') {
-        if (!this.atLimit && fraction < (this.oneWay ? 1 : 0.5)) { this.go(this.root + this.sign); return { move: this.sign }; }
+        if (!this.atLimit && fraction < (this.oneWay ? 1 : 0.6)) { this.go(this.root + this.sign); return { move: this.sign }; }
         if (this.oneWay) { this.done = true; return { done: true }; }
         this.turn();
         if (this.root === this.start) { this.done = true; return { done: true }; }
@@ -1523,7 +1523,7 @@ globalThis.VJ = globalThis.VJ || {};
     }
 
     halt() { this.capture = false; if (this.audio.ctx) this.audio.stopAll(); VJ.speech.cancel(); }
-    interrupt() { this.token++; this.halt(); if (this.wake) { const w = this.wake; this.wake = null; w(); } }
+    interrupt() { this.token++; if (this.block) this.block.needDemo = true; this.halt(); if (this.wake) { const w = this.wake; this.wake = null; w(); } }
     pause() { if (this.paused || this.over) return; this.paused = true; this.before = this.state.phase; this.interrupt(); this.set({ phase: 'paused', caption: 'Paused' }); }
     async resume() { await this.audio.unlock(); if (this.scored && !this.mic.on_) await this.mic.start(); this.paused = false; if (this.block?.ladder) this.block.ladder.quiet = 0; this.set({ micLost: false, micHelp: false }); this.interrupt(); }
     repeat() { this.paused = false; this.interrupt(); }
@@ -1574,20 +1574,26 @@ globalThis.VJ = globalThis.VJ || {};
       // One steady pulse runs through demonstration, count-in and singing. Every
       // sound is scheduled ahead on the audio clock, so screen work cannot delay it.
       const beat = mel.beat, clicks = this.store.settings.metronome;
-      const beats = Math.ceil(mel.total / beat - 0.01), bars = Math.ceil(beats / 4) * 4;
+      // The full demonstration plays for a new exercise or after a miss. Between keys the
+      // piano gives the new chord and first note, as a teacher does, and you keep moving.
+      const demo = b.memory || b.needDemo !== false;
+      const beats = Math.ceil(mel.total / beat - 0.01), bars = demo ? Math.ceil(beats / 4) * 4 : 0;
       const d0 = a.now + 0.15, c0 = d0 + bars * beat, s0 = c0 + 4 * beat;
-      a.playMelody(mel, d0);
+      if (demo) a.playMelody(mel, d0);
       if (clicks) for (let i = 0; i < bars; i++) a.click(d0 + i * beat, i % 4 === 0);
       for (let i = 0; i < 4; i++) a.click(c0 + i * beat, i === 0);
-      if (!b.memory) a.play(mel.notes[0].midi, { when: c0, dur: beat * 1.3, vel: 0.4 }); // first note, faded before the entry
+      if (!b.memory) {
+        const ivs = b.ex.steps.map(s => s.iv), third = ivs.includes(3) && !ivs.includes(4) ? 3 : 4;
+        if (!demo) for (const x of [0, third, 7]) a.play(L.root + x, { when: c0, dur: beat * 1.6, vel: 0.42 });
+        a.play(mel.notes[0].midi, { when: c0 + (demo ? 0 : 2 * beat), dur: beat * 1.2, vel: 0.45 }); // fades before the entry
+      }
       if (clicks) for (let i = 0; i < beats; i++) a.click(s0 + i * beat, i % 4 === 0);
       // 1. Demonstration: the microphone is not evaluated.
-      this.t0 = d0;
-      this.set({ phase: 'demo', caption: 'Listen to the piano.' });
+      if (demo) { this.t0 = d0; this.set({ phase: 'demo', caption: 'Listen to the piano.' }); }
       await this.at(c0 - 0.01);
       // 2. Count-in: 1, 2, 3, 4.
       this.t0 = s0;
-      for (let i = 0; i < 4; i++) { this.set({ phase: 'ready', count: i + 1, caption: 'Get ready' }); await this.at(c0 + (i + 1) * beat - 0.01); }
+      for (let i = 0; i < 4; i++) { this.set({ phase: 'ready', count: i + 1, caption: demo ? 'Get ready' : `New key: ${VJ.pitchClass(L.root)}` }); await this.at(c0 + (i + 1) * beat - 0.01); }
       // 3. Sing. Only these frames reach the scoring engine.
       this.set({ phase: 'sing', caption: b.memory ? 'Sing it back from memory' : 'Sing' });
       if (this.scored) this.mic.setMinConfidence(['trill', 'hum'].includes(b.ex.cat) || mel.notes.some(n => n.syl === 'HUM') ? 0.65 : 0.72);
@@ -1613,7 +1619,9 @@ globalThis.VJ = globalThis.VJ || {};
       this.streak = r.ok ? this.streak + 1 : 0;
       this.set({ phase: 'review', result: r, caption: r.message });
       let d;
-      if (r.ok && L.explore && L.leg === 'out' && L.atLimit) {
+      // At the edge of an assumed range, or when exploring, ask before going further.
+      const ask = L.explore || (this.store.data.range.source === 'auto' && !L.oneWay && !b.memory && !r.octaveShift);
+      if (r.ok && ask && L.leg === 'out' && L.atLimit) {
         await this.wait(1);
         this.reply = null; this.set({ phase: 'comfort', caption: 'Was that key comfortable?' });
         await this.until(() => this.reply);
@@ -1641,7 +1649,8 @@ globalThis.VJ = globalThis.VJ || {};
 
     async apply(b, L, d, r) {
       this.emit();
-      await this.wait(r ? 1.1 : 0.2);
+      b.needDemo = !d.move || !!d.easier;
+      await this.wait(r ? (r.ok ? 0.8 : 1.1) : 0.2);
       if (b.memory && r && r.ok) { b.len = Math.min(10, (b.len || 3) + (L.wins % 2 === 0 ? 1 : 0)); }
       if (d.quiet >= 3) { this.set({ micHelp: true }); this.pause(); this.set({ caption: 'I still can’t hear you' }); return; }
       if (d.quiet) await this.speak('I couldn’t hear you. Let’s try that again.', r.message);
@@ -1652,8 +1661,8 @@ globalThis.VJ = globalThis.VJ || {};
       else if (d.gaveUp) await this.speak('Good effort. Let’s move on.');
       else if (d.turned) await this.speak(d.move < 0 ? 'Now let’s move back down.' : 'Now let’s move back up.');
       else if (d.done) await this.speak('Excellent. Exercise complete.');
-      else if (L.wins <= 2 || L.wins % 4 === 0) await this.speak(`${r && r.overall < 82 ? 'Good.' : 'Excellent.'} Let’s move ${d.move > 0 ? 'up' : 'down'} one semitone.`);
-      else { this.set({ caption: d.move > 0 ? 'Up one semitone' : 'Down one semitone' }); await this.wait(0.5); }
+      else if (L.wins === 1) await this.speak(`${r && r.overall < 82 ? 'Good.' : 'Excellent.'} Let’s move ${d.move > 0 ? 'up' : 'down'} one semitone.`);
+      else { this.set({ caption: d.move > 0 ? 'Up one semitone' : 'Down one semitone' }); await this.wait(0.2); }
       if (L.done) { b.gaveUp = d.gaveUp; this.nextBlock(); return; }
       if (b.memory && r && r.ok) {
         // A new phrase each time, sized to stay inside the range from this key.

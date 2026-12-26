@@ -2,6 +2,7 @@
 
 Piano-led vocal training in the browser. The piano plays a phrase, you sing it back,
 the microphone is analysed note by note, and the exercise moves by one semitone.
+The full demonstration plays for a new exercise or after a miss; between keys the piano gives a chord cue.
 
 - `index.html`, `app.css`, `js/` – the app (React 18 + htm, no transpile step)
 - `dist/vocal-journey.html` – the same app as one self-contained file
