@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../js/music.js'; import '../js/exercises.js'; import '../js/scoring.js'; import '../js/storage.js'; import '../js/training.js';
+import '../js/music.js'; import '../js/exercises.js'; import '../js/scoring.js'; import '../js/ear.js'; import '../js/storage.js'; import '../js/training.js';
 const VJ = globalThis.VJ;
 const mem = () => { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; }, removeItem: k => { delete m[k]; } }; };
 const setup = (low, high, s = {}) => { const st = new VJ.Store(mem()); st.setRange(low, high, 'test'); st.set(s); return st; };
@@ -42,4 +42,13 @@ test('recording, streak, badges, damaged saves', () => {
   const st2 = new VJ.Store(b); assert.equal(st2.data.sessions.length, 1); st2.importText(st.exportText());
   assert.throws(() => st2.importText('{}')); b.setItem('vocal-journey-v1', '{oops'); assert.equal(new VJ.Store(b).data.xp, 0);
   assert.ok(VJ.recommend(st).length === 3);
+});
+test('ear questions are valid at every level and sung targets stay in range', () => {
+  for (const k of VJ.EAR) for (let l = 1; l <= VJ.earMax(k.id); l++) for (let i = 0; i < 200; i++) {
+    const low = 40 + i % 20, R = { low, high: low + 7 + i % 14 }, q = VJ.earQuestion(k.id, l, R);
+    assert.ok(q.events.length && q.explain);
+    if (k.sing) { assert.ok(q.target >= R.low && q.target <= R.high && q.events[0].m >= R.low); assert.ok(VJ.earJudge(q, q.target + 12.1).right); assert.ok(!VJ.earJudge(q, q.target + 1).right); }
+    else assert.ok(q.options.some(o => o.id === q.answer) && new Set(q.options.map(o => o.id)).size === q.options.length);
+  }
+  const s = { level: 1, run: 0 }; [1, 1, 1].forEach(() => VJ.earStep(s, true, 5)); assert.equal(s.level, 2); [1, 1].forEach(() => VJ.earStep(s, false, 5)); assert.equal(s.level, 1);
 });

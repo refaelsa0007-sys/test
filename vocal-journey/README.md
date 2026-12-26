@@ -11,6 +11,7 @@ the microphone is analysed note by note, and the exercise moves by one semitone.
 | Music theory | `js/music.js` |
 | Pitch detection (YIN, noise gate, smoothing) | `js/pitch.js` |
 | Exercise library and generator | `js/exercises.js` |
+| Ear training questions and levels | `js/ear.js`, `js/ui-ear.js` |
 | Scoring (melody alignment, pitch, timing, stability) | `js/scoring.js` |
 | Audio engine, piano, microphone, speech | `js/audio.js` |
 | Progress storage | `js/storage.js` |

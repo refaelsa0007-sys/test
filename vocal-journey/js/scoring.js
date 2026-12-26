@@ -55,28 +55,49 @@
     return null;
   };
 
-  // Wander of the held pitch, in cents. Averaging over one vibrato cycle first
-  // means a natural vibrato is not punished.
-  const wander = fr => {
-    if (fr.length < 8 || fr[fr.length - 1].t - fr[0].t < 0.28) return null;
-    const s = [];
-    for (let i = 0; i < fr.length; i++) {
-      const near = fr.filter(g => Math.abs(g.t - fr[i].t) <= 0.09);
-      if (fr[i].t - fr[0].t >= 0.08 && fr[fr.length - 1].t - fr[i].t >= 0.08) s.push(mean(near.map(g => g.midi)));
-    }
-    if (s.length < 3) return null;
+  const smoothOver = (fr, w) => fr.map(f => mean(fr.filter(g => Math.abs(g.t - f.t) <= w / 2).map(g => g.midi)));
+  // Vibrato: a regular 3.5 to 8.5 Hz wave around the note. Returns null if there is none.
+  VJ.findVibrato = fr => {
+    if (fr.length < 12 || fr[fr.length - 1].t - fr[0].t < 0.35) return null;
+    const base = smoothOver(fr, 0.2), x = fr.map((f, i) => f.midi - base[i]);
+    const amp = Math.sqrt(2 * mean(x.map(v => v * v)));
+    if (amp < 0.12) return null;
+    const cross = [];
+    for (let i = 1; i < x.length; i++) if (x[i - 1] <= 0 && x[i] > 0) { const t = fr[i - 1].t + (fr[i].t - fr[i - 1].t) * -x[i - 1] / (x[i] - x[i - 1]); if (!cross.length || t - cross[cross.length - 1] > 0.08) cross.push(t); }
+    if (cross.length < 3) return null;
+    const gaps = cross.slice(1).map((t, i) => t - cross[i]), g = median(gaps), rate = 1 / g;
+    if (rate < 3.5 || rate > 8.5 || gaps.filter(v => Math.abs(v - g) < g * 0.35).length < gaps.length * 0.65) return null;
+    return { rate, extent: amp * 100, period: g };
+  };
+  // The held pitch: its centre, its slow wander in cents, and any vibrato. Averaging
+  // over whole vibrato cycles means vibrato never costs pitch or stability points.
+  const holdOf = fr => {
+    const vib = VJ.findVibrato(fr), len = fr[fr.length - 1].t - fr[0].t, w = vib ? vib.period : 0.18;
+    const mid = f => f.t - fr[0].t >= w * 0.48 && fr[fr.length - 1].t - f.t >= w * 0.48;
+    const s = smoothOver(fr, w).filter((_, i) => mid(fr[i]));
+    if (fr.length < 8 || len < 0.28 || s.length < 3) return { center: median(fr.map(f => f.midi)), wander: null, vib: null };
     const m = mean(s);
-    return 100 * Math.sqrt(mean(s.map(x => (x - m) ** 2)));
+    return { center: vib ? median(s) : median(fr.map(f => f.midi)), wander: 100 * Math.sqrt(mean(s.map(v => (v - m) ** 2))), vib };
   };
 
+  VJ.heldPitch = fr => holdOf(fr).center;
+
   // frames: tracker frames with t in seconds from the start of the phrase.
-  VJ.evaluate = (frames, melody, difficulty = 'steady') => {
+  VJ.evaluate = (frames, melody, difficulty = 'steady', shift = 0) => {
     const { notes, beat } = melody, D = VJ.DIFFICULTY[difficulty];
-    const v = frames.filter(f => f.voiced && f.t > -0.35);
+    // A frame an octave under the expected note, whose upper octave fits the sound
+    // almost as well, is a detector ambiguity. Resolve it with the melody.
+    const v = frames.filter(f => f.voiced && f.t > -0.35).map(f => {
+      if (!((f.alt ?? 1) < 0.45)) return f;
+      const n = notes.find(n => f.t < n.start + n.slot) || notes[notes.length - 1];
+      return Math.abs(f.midi + 12 - n.midi) < 1.5 ? { ...f, midi: f.midi + 12 } : f;
+    });
     const voicedSec = v.length * (frames.length > 1 ? (frames[frames.length - 1].t - frames[0].t) / (frames.length - 1) : 0);
     if (v.length < 6 || voicedSec < 0.12) return { noVoice: true, ok: false, overall: 0, pitch: 0, timing: 0, stability: null, completion: 0, notes: notes.map(n => ({ ...n, sung: false, matched: false })) };
 
-    const path = VJ.align(v, notes, beat);
+    // Align on a lightly smoothed contour so a wide vibrato cannot trip into the next note.
+    const line = v.map((f, i) => { const near = []; for (let k = i; k >= 0 && f.t - v[k].t <= 0.05; k--) near.push(v[k].midi); for (let k = i + 1; k < v.length && v[k].t - f.t <= 0.05; k++) near.push(v[k].midi); return { t: f.t, midi: mean(near) }; });
+    const path = VJ.align(line, notes, beat);
     const hop = voicedSec / v.length;
     const out = notes.map(n => {
       const fr = v.filter((_, i) => path[i] === n.i);
@@ -86,7 +107,8 @@
       const a = fr[0].t, z = fr[fr.length - 1].t, len = z - a;
       const core = fr.filter(f => f.t >= a + Math.min(0.09, len * 0.25) && f.t <= z - Math.min(0.05, len * 0.12));
       const use = core.length >= 3 ? core : fr;
-      const raw = median(use.map(f => f.midi)) - n.midi;
+      const hold = holdOf(use);
+      const raw = hold.center - n.midi;
       const cents = foldOctave(raw) * 100;
       const octave = Math.abs(cents) <= 100 ? Math.round(raw / 12) : 0;
       return {
@@ -94,7 +116,7 @@
         cents: octave ? cents : raw * 100, octave,
         matched: !octave && Math.abs(raw) <= 1 && dur >= need,
         pitch: octave ? 0 : ramp(Math.abs(raw * 100), D.full, D.zero),
-        wander: wander(use), held: dur / n.dur,
+        wander: hold.wander, vibrato: hold.vib, held: dur / n.dur,
       };
     });
     // Onset timing. A repeated note with no audible restart is left unmeasured.
@@ -122,12 +144,18 @@
     if (stability !== null) parts.push([stability, 0.15]);
     const overall = parts.reduce((s, [x, k]) => s + x * k, 0) / parts.reduce((s, p) => s + p[1], 0);
 
-    let octaveShift = 0;
-    for (const k of [-2, -1, 1, 2]) if (out.filter(o => o.octave === k).length >= 0.6 * out.length) octaveShift = k;
+    let octaveShift = shift;
+    for (const k of [-2, -1, 1, 2]) if (!shift && out.filter(o => o.octave === k).length >= 0.6 * out.length) {
+      // The whole phrase in another octave is the same tune: score it there.
+      const r = VJ.evaluate(frames, { ...melody, notes: notes.map(n => ({ ...n, midi: n.midi + 12 * k })) }, difficulty, k);
+      r.notes.forEach((n, i) => { n.midi = notes[i].midi; });
+      return r;
+    }
     const avgCents = mean(sung.filter(o => !o.octave).map(o => o.cents));
     const ok = overall >= D.pass && completion >= 75 && pitch >= D.minPitch;
     out.forEach(o => { delete o.fr; });
-    const r = { ok, overall, pitch, timing, stability, completion, lag, octaveShift, avgCents, notes: out };
+    const vibrato = out.filter(o => o.vibrato).length;
+    const r = { ok, vibrato, overall, pitch, timing, stability, completion, lag, octaveShift, avgCents, notes: out };
     r.stars = !ok ? 0 : overall >= 92 ? 3 : overall >= 82 ? 2 : 1;
     r.message = VJ.feedback(r);
     return r;
@@ -135,10 +163,11 @@
 
   // One specific, useful sentence.
   VJ.feedback = r => {
-    if (r.octaveShift) return `Right tune, but ${Math.abs(r.octaveShift) > 1 ? 'two octaves' : 'an octave'} ${r.octaveShift > 0 ? 'higher' : 'lower'} than the piano.`;
+    if (r.octaveShift && r.ok) return `In tune, in your own octave.`;
     const missed = r.notes.filter(n => !n.matched);
     const worst = r.notes.filter(n => n.sung && !n.octave).sort((a, b) => Math.abs(b.cents) - Math.abs(a.cents))[0];
     if (r.ok) {
+      if (r.vibrato && r.overall >= 80) return 'Lovely. Centered, with a natural vibrato.';
       if (r.overall >= 92) return 'Beautifully centered. Every note landed.';
       if (r.pitch < r.timing && worst && Math.abs(worst.cents) > 20) return `Good. ${VJ.noteName(worst.midi)} was a touch ${worst.cents > 0 ? 'sharp' : 'flat'}.`;
       if (r.timing < 75) return r.lag > 0.15 ? 'Good pitch. Start a little sooner next time.' : 'Good pitch. Keep the rhythm even.';

@@ -4,7 +4,8 @@
 
   VJ.MODES = [
     { id: 'warmup', name: 'Daily warmup', desc: 'Hums, trills and easy scales', cats: ['scale', 'arpeggio', 'legato', 'vowel'], maxLevel: 2 },
-    { id: 'pitch', name: 'Pitch accuracy', desc: 'Land in the center of each note', cats: ['scale', 'arpeggio', 'chromatic', 'octave'] },
+    { id: 'pitch', name: 'Pitch accuracy', desc: 'Land in the center of each note', cats: ['interval', 'scale', 'arpeggio', 'chromatic', 'octave'] },
+    { id: 'ear', name: 'Ear training', desc: 'Intervals, chords, scale notes and tuning', view: 'ear' },
     { id: 'range', name: 'Vocal range exploration', desc: 'You decide when a key is far enough', cats: ['scale', 'arpeggio'], maxSpan: 7, explore: true },
     { id: 'agility', name: 'Vocal agility', desc: 'Quick notes, light touch', cats: ['agility', 'staccato', 'scale'] },
     { id: 'upper', name: 'Upper register practice', desc: 'The upper part of your comfortable range', cats: ['scale', 'arpeggio', 'staccato'], place: 0.6, maxSpan: 9 },
@@ -27,7 +28,7 @@
     const k = Object.keys(v).sort((a, b) => v[a] - v[b])[0];
     return v[k] < 85 ? { area: k, value: Math.round(v[k]) } : null;
   };
-  const HELPS = { pitch: ['scale', 'arpeggio', 'chromatic'], timing: ['staccato', 'agility'], stability: ['sustain', 'legato'] };
+  const HELPS = { pitch: ['interval', 'scale', 'arpeggio', 'chromatic'], timing: ['staccato', 'agility'], stability: ['sustain', 'legato'] };
 
   VJ.buildPlan = (store, { mode = 'warmup', minutes = 10, exercise = null } = {}, rnd = Math.random) => {
     const { settings, range, ex: stats, sessions } = store.data;
@@ -105,7 +106,6 @@
     // fraction = share of this block's time already used
     succeed(fraction) {
       this.mark('ok'); this.wins++; this.attempt = 0; this.quiet = 0;
-      if (this.slow < 1) this.slow = Math.min(1, this.slow + 0.08);
       if (this.leg === 'out') {
         if (!this.atLimit && fraction < (this.oneWay ? 1 : 0.5)) { this.go(this.root + this.sign); return { move: this.sign }; }
         if (this.oneWay) { this.done = true; return { done: true }; }
@@ -245,22 +245,27 @@
         await this.speak(`${lead}${b.ex.name}. ${b.memory ? 'Remember the melody.' : how}`, `${lead}${shown}`);
         await this.speak('Listen to the piano.');
       }
+      // One steady pulse runs through demonstration, count-in and singing. Every
+      // sound is scheduled ahead on the audio clock, so screen work cannot delay it.
+      const beat = mel.beat, clicks = this.store.settings.metronome;
+      const beats = Math.ceil(mel.total / beat - 0.01), bars = Math.ceil(beats / 4) * 4;
+      const d0 = a.now + 0.15, c0 = d0 + bars * beat, s0 = c0 + 4 * beat;
+      a.playMelody(mel, d0);
+      if (clicks) for (let i = 0; i < bars; i++) a.click(d0 + i * beat, i % 4 === 0);
+      for (let i = 0; i < 4; i++) a.click(c0 + i * beat, i === 0);
+      if (!b.memory) a.play(mel.notes[0].midi, { when: c0, dur: beat * 1.3, vel: 0.4 }); // first note, faded before the entry
+      if (clicks) for (let i = 0; i < beats; i++) a.click(s0 + i * beat, i % 4 === 0);
       // 1. Demonstration: the microphone is not evaluated.
-      this.t0 = a.now + 0.12;
+      this.t0 = d0;
       this.set({ phase: 'demo', caption: 'Listen to the piano.' });
-      a.playMelody(mel, this.t0);
-      await this.at(this.t0 + mel.total + 0.1);
-      a.stopAll();
-      // 2. Countdown, with the first note as a reference that has faded by the entry.
-      const beat = clamp(mel.beat, 0.5, 0.9), c0 = a.now + 0.12;
-      this.t0 = c0 + 3 * beat;
-      if (!b.memory) a.play(mel.notes[0].midi, { when: c0, dur: beat * 1.3, vel: 0.4 });
-      for (let i = 0; i < 3; i++) { this.set({ phase: 'ready', count: 3 - i, caption: 'Get ready' }); a.click(c0 + i * beat, i === 0); await this.at(c0 + (i + 1) * beat - 0.02); }
+      await this.at(c0 - 0.01);
+      // 2. Count-in: 1, 2, 3, 4.
+      this.t0 = s0;
+      for (let i = 0; i < 4; i++) { this.set({ phase: 'ready', count: i + 1, caption: 'Get ready' }); await this.at(c0 + (i + 1) * beat - 0.01); }
       // 3. Sing. Only these frames reach the scoring engine.
       this.set({ phase: 'sing', caption: b.memory ? 'Sing it back from memory' : 'Sing' });
-      if (this.scored) this.mic.setMinConfidence(['trill', 'hum'].includes(b.ex.cat) || mel.notes.some(n => n.syl === 'HUM') ? 0.65 : 0.8);
+      if (this.scored) this.mic.setMinConfidence(['trill', 'hum'].includes(b.ex.cat) || mel.notes.some(n => n.syl === 'HUM') ? 0.65 : 0.72);
       this.frames = []; this.capture = this.scored;
-      if (this.store.settings.metronome) for (let t = 0, i = 0; t < mel.total - 0.05; t += mel.beat, i++) a.click(this.t0 + t, i === 0);
       await this.at(this.t0 + mel.total + 0.35 + (this.scored ? this.latency : 0));
       this.capture = false;
       if (this.scored) await this.judge(b, L, mel); else await this.selfCheck(b, L);
@@ -278,6 +283,7 @@
       const r = VJ.evaluate(this.frames, mel, this.store.settings.difficulty);
       if (r.noVoice) r.message = 'I couldn’t hear a clear voice. Move closer to the microphone or raise its sensitivity.';
       this.attempts.push({ exId: b.ex.id, name: b.ex.name, root: L.root, result: r });
+      this.octave = r.octaveShift || 0;
       this.streak = r.ok ? this.streak + 1 : 0;
       this.set({ phase: 'review', result: r, caption: r.message });
       let d;
@@ -294,19 +300,15 @@
         // succeed() on the way back from the limit handles the turn
         d = L.leg === 'back' && L.root !== L.start ? (L.mark('ok'), L.wins++, L.go(L.root - L.sign), { move: -L.sign, turned: true }) : L.succeed(Math.min(0.4, b.used / b.budget));
         this.set({ phase: 'review' });
-      } else if (r.octaveShift && !b.octaved) {
-        // Follow the singer's own octave when the exercise still fits their range.
+      } else if (r.octaveShift && !b.octaved && this.store.data.range.source === 'auto') {
+        // No range chosen: move the exercises to the octave the singer uses.
         b.octaved = true;
         const R = this.store.data.range;
-        let to = L.root + 12 * r.octaveShift;
-        L.mark('no');
-        if (R.source === 'auto') {               // no range chosen: adopt the octave they sang in
-          const k = clamp(Math.sign(r.octaveShift) + (R.low < 48 ? -1 : R.low > 48 ? 1 : 0), -1, 1);
-          this.store.autoOctave(k);
-          Object.assign(L, VJ.rootLimits(b.ex, this.store.data.range));
-          to = clamp(to, L.floor, L.ceil);
-        }
-        if (to >= L.floor && to <= L.ceil) { L.start = to; L.go(to); d = { octave: true }; } else { L.go(L.root); d = { retry: true }; }
+        this.store.autoOctave(clamp(Math.sign(r.octaveShift) + (R.low < 48 ? -1 : R.low > 48 ? 1 : 0), -1, 1));
+        L.mark(r.ok ? 'ok' : 'no'); if (r.ok) L.wins++;
+        const from = L.root; Object.assign(L, VJ.rootLimits(b.ex, this.store.data.range));
+        L.start = clamp(from + 12 * r.octaveShift, L.floor, L.ceil); L.go(L.start);
+        d = { octave: true };
       } else d = r.ok ? L.succeed(b.used / b.budget) : L.fail(r.noVoice);
       await this.apply(b, L, d, r);
     }
@@ -316,10 +318,9 @@
       await this.wait(r ? 1.1 : 0.2);
       if (b.memory && r && r.ok) { b.len = Math.min(10, (b.len || 3) + (L.wins % 2 === 0 ? 1 : 0)); }
       if (d.quiet >= 3) { this.set({ micHelp: true }); this.pause(); this.set({ caption: 'I still can’t hear you' }); return; }
-      const say = r && r.octaveShift ? r.message : null;
       if (d.quiet) await this.speak('I couldn’t hear you. Let’s try that again.', r.message);
       else if (d.octave) await this.speak('Let’s use your own octave.');
-      else if (d.retry) await this.speak(say || 'Listen again, then try once more.');
+      else if (d.retry) await this.speak('Listen again, then try once more.');
       else if (d.slower) await this.speak('Try again at a slower tempo.');
       else if (d.easier) await this.speak('Stay within your comfortable vocal range.', 'Stay within your comfortable vocal range. Let’s use an easier key.');
       else if (d.gaveUp) await this.speak('Good effort. Let’s move on.');

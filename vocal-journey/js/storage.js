@@ -11,7 +11,7 @@
 
   const fresh = () => ({
     settings: { mode: 'warmup', minutes: 10, difficulty: 'steady', tempo: 1, volume: 0.75, speech: true, metronome: true, sensitivity: 0.5, latency: 0, sylMode: 'auto', syl: 'MA', startOffset: 0 },
-    range: autoRange(0), rangeHistory: [], xp: 0, sessions: [], ex: {}, days: {}, badges: {}, custom: [], modes: {},
+    range: autoRange(0), rangeHistory: [], xp: 0, sessions: [], ex: {}, days: {}, badges: {}, custom: [], modes: {}, ear: {},
     best: { low: null, high: null, accuracy: 0, session: 0, keys: 0, streak: 0, memory: 0, reps: 0 },
   });
 
@@ -34,6 +34,7 @@
     ['memory6', 'Six-note memory', 'Recall a 6-note melody', d => d.best.memory >= 6],
     ['octaves2', 'Two octaves', 'Match notes two octaves apart', d => d.best.low !== null && d.best.high - d.best.low >= 24],
     ['explorer', 'All-rounder', 'Try 6 training modes', d => Object.keys(d.modes).length >= 6],
+    ['ears', 'Golden ears', 'Answer 50 ear questions correctly', d => Object.values(d.ear).reduce((s, e) => s + e.right, 0) >= 50],
     ['composer', 'Own material', 'Save an exercise of your own', d => d.custom.length > 0],
   ].map(([id, name, how, test]) => ({ id, name, how, test }));
   VJ.totalSeconds = d => Object.values(d.days).reduce((s, x) => s + x.sec, 0);
@@ -84,6 +85,13 @@
     lastDays(n) { return Array.from({ length: n }, (_, i) => { const dt = shiftDay(i - n + 1), k = VJ.dayKey(dt); return { key: k, date: dt, ...(this.data.days[k] || { sec: 0, reps: 0, ok: 0, pitch: 0 }) }; }); }
     checkBadges() { const got = []; for (const b of VJ.BADGES) if (!this.data.badges[b.id] && b.test(this.data)) { this.data.badges[b.id] = VJ.dayKey(); got.push(b); } return got; }
 
+    recordEar(kind, right, total, st, seconds) {
+      const D = this.data, e = D.ear[kind] ||= { right: 0, total: 0, level: 1 }, t = D.days[VJ.dayKey()] ||= { sec: 0, reps: 0, ok: 0, pitch: 0 }, xp = total * 2 + right * 3;
+      e.right += right; e.total += total; e.level = st.level; t.sec += Math.min(seconds, total * 40);
+      D.xp += xp; D.modes.ear = (D.modes.ear || 0) + 1; D.best.streak = Math.max(D.best.streak, this.streak());
+      this.checkBadges(); this.save(); return xp;
+    }
+
     // attempts: scored phrases from the session. Returns the finished report.
     recordSession({ mode, seconds, attempts, blocks }) {
       const D = this.data, heard = attempts.filter(a => !a.result.noVoice), ok = heard.filter(a => a.result.ok), day = VJ.dayKey();
@@ -93,7 +101,7 @@
       const xp = Math.round(seconds / 60 * 6 + ok.reduce((s, a) => s + 6 + a.result.overall / 12, 0) + heard.length);
 
       // Only notes sung well inside a successful phrase count as comfortably matched.
-      const good = ok.flatMap(a => a.result.notes.filter(n => n.matched && n.pitch >= 60).map(n => n.midi));
+      const good = ok.flatMap(a => a.result.notes.filter(n => n.matched && n.pitch >= 60).map(n => Math.round(n.sungMidi ?? n.midi)));
       const low = good.length ? Math.min(...good) : null, high = good.length ? Math.max(...good) : null;
       const byEx = {};
       for (const a of heard) {

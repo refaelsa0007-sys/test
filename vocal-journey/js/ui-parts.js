@@ -31,7 +31,7 @@
     }, [fKey, whites]);
     const last = useRef({});
     useFrame(() => {
-      const p = playing ? playing() : null, f = mic.live, s = listen && f.voiced ? Math.round(f.smooth ?? f.midi) : null, l = last.current;
+      const p = playing ? playing() : null, f = mic.live, s = listen && f.voiced ? Math.round(f.center ?? f.midi) : null, l = last.current;
       if (l.p !== p) { keys.current[l.p]?.classList.remove('playing'); keys.current[p]?.classList.add('playing'); l.p = p; }
       if (l.s !== s) { keys.current[l.s]?.classList.remove('sung'); keys.current[s]?.classList.add('sung'); l.s = s; }
     });
@@ -104,17 +104,19 @@
       if (active && ph >= 0 && ph <= M.total) { g.fillStyle = '#fbf3ea'; g.fillRect(X(ph), 0, 2, H); }
       // Measured pitch only. Gaps are left where no voice was detected.
       const F = runner.frames;
+      // Someone singing in another octave sees their curve on the melody, not off the edge.
+      const vs = F.filter(f => f.voiced), oct = R && !R.noVoice ? 12 * (R.octaveShift || 0) : vs.length > 8 ? 12 * Math.round(VJ.median(vs.map(f => { const n = M.notes.find(n => f.t < n.start + n.slot) || M.notes[M.notes.length - 1]; return f.midi - n.midi; })) / 12) : 0;
       if (F.length && ['sing', 'review', 'comfort'].includes(phase)) {
         g.lineWidth = 3.5; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#5ed3ee'; g.beginPath(); let pen = false, pm = 0;
         for (const f of F) {
           if (!f.voiced || f.t < -0.2) { pen = false; continue; }
-          const m = f.smooth, y = clamp(Y(m), 5, H - 5), x = X(f.t);
+          const m = f.smooth - oct, y = clamp(Y(m), 5, H - 5), x = X(f.t);
           if (pen && Math.abs(m - pm) < 3) g.lineTo(x, y); else g.moveTo(x, y);
           pen = true; pm = m;
         }
         g.stroke();
         const f = F[F.length - 1];
-        if (phase === 'sing' && f.voiced) { const y = clamp(Y(f.smooth), 6, H - 6); g.beginPath(); g.arc(X(f.t), y, 6, 0, 7); g.fillStyle = '#5ed3ee'; g.fill(); if (f.smooth > hi || f.smooth < lo) { g.fillStyle = '#fbf3ea'; g.textAlign = 'center'; g.fillText(f.smooth > hi ? '↑' : '↓', X(f.t), y + (f.smooth > hi ? 16 : -16)); } }
+        if (phase === 'sing' && f.voiced) { const y = clamp(Y(f.smooth - oct), 6, H - 6); g.beginPath(); g.arc(X(f.t), y, 6, 0, 7); g.fillStyle = '#5ed3ee'; g.fill(); if (f.smooth - oct > hi || f.smooth - oct < lo) { g.fillStyle = '#fbf3ea'; g.textAlign = 'center'; g.fillText(f.smooth - oct > hi ? '↑' : '↓', X(f.t), y + (f.smooth - oct > hi ? 16 : -16)); } }
       }
     });
     return html`<canvas ref=${ref} role="img" aria-label="Expected melody and your sung pitch"></canvas>`;
@@ -132,9 +134,9 @@
     useFrame(() => {
       const f = mic.live; if (!n.current) return;
       if (!f.voiced) { n.current.style.opacity = 0; if (t.current.textContent !== '–') t.current.textContent = '–'; return; }
-      const g = target && target(), d = (f.smooth - (g ?? Math.round(f.smooth))) * 100;
+      const g = target && target(), d = VJ.foldOctave(f.center - (g ?? Math.round(f.center))) * 100;
       n.current.style.opacity = 1; n.current.style.left = 50 + clamp(d, -100, 100) / 2 + '%';
-      t.current.textContent = noteName(f.smooth);
+      t.current.textContent = noteName(f.center);
     });
     return html`<${React.Fragment}><div><label>Flat · in tune · sharp</label><div className="cents"><b></b><i ref=${n}></i></div></div><div className="heard" ref=${t} aria-hidden="true">–</div><//>`;
   };

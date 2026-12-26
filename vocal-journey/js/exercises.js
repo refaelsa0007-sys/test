@@ -24,8 +24,8 @@
     ['long-steps', 'Two-level sustain', 'sustain', 1, 76, 'sustain', '0:3 2:3 0:4', 'OH', 'Move once, then settle quickly.'],
     ['long-fifth', 'Sustained fifth', 'sustain', 2, 76, 'sustain', '0:3 7:4 0:3', 'AH', 'Keep the upper note calm and level.'],
     ['agile-climb', 'Climbing turns', 'agility', 3, 88, 'legato', '0:.5 2:.5 4:.5 2:.5 4:.5 5:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'NI', 'Fast notes need less weight, not more.'],
-    ['agile-turn', 'Quick ornament', 'agility', 2, 84, 'legato', '0:1 2:.5 0:.5 -1:.5 0:.5 4:1 2:.5 0:1.5', 'NA', 'Keep the ornament small and relaxed.'],
-    ['agile-nine', 'Nine-note run', 'agility', 3, 96, 'legato', '0:.5 2:.5 4:.5 5:.5 7:.5 9:.5 11:.5 12:.5 14:1 12:.5 11:.5 9:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'LA', 'Feel it in groups of four.'],
+    ['agile-turn', 'Quick ornament', 'agility', 2, 84, 'legato', '0:1 2:.5 0:.5 -1:.5 0:.5 4:1 2:1 0:2', 'NA', 'Keep the ornament small and relaxed.'],
+    ['agile-nine', 'Nine-note run', 'agility', 3, 96, 'legato', '0:.5 2:.5 4:.5 5:.5 7:.5 9:.5 11:.5 12:.5 14:.5 12:.5 11:.5 9:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'LA', 'Feel it in groups of four.'],
     ['chrom-creep', 'Chromatic creep', 'chromatic', 3, 92, 'legato', '0 1 2 3 4 3 2 1 0:2', 'NE', 'Every step is the same small size.'],
     ['chrom-neighbour', 'Close neighbors', 'chromatic', 2, 84, 'legato', '0 1 0 -1 0:2', 'NU', 'Lean gently to each side and return home.'],
     ['hum-three', 'Gentle hum', 'hum', 1, 76, 'legato', '0:1 2:1 4:2 2:1 0:3', 'HUM', 'Lips closed, teeth apart, as quiet as you like.'],
@@ -38,13 +38,27 @@
     ['vowel-chain', 'Vowel chain', 'vowel', 1, 72, 'legato', '0 0 0 0 0:2', 'AH EH EE OH OO', 'Change only the vowel. The pitch stays still.'],
     ['vowel-steps', 'M-vowel staircase', 'vowel', 1, 84, 'normal', '0 2 4 5 7:2', 'MA ME MI MO MU', 'Same space in the mouth for every vowel.'],
     ['vowel-n', 'N-vowel descent', 'vowel', 1, 88, 'normal', '7 5 4 2 0:2', 'NA NE NI NO NU', 'Let the N start the sound for you.'],
-    ['cool-sigh', 'Cooldown sigh', 'cooldown', 1, 72, 'legato', '4:1.5 2:1.5 0:3', 'HUM', 'Softer each time.'],
+    ['siren', 'Octave siren', 'legato', 1, 80, 'legato', '0:2 12:2 0:4', 'OO', 'Slide smoothly through every pitch, like a siren, with no bump in the middle.'],
+    ['ng-five', 'NG resonance', 'hum', 1, 84, 'legato', '7 5 4 2 0:2', 'NG', 'Hold the end of the word "sing" and feel the buzz behind the nose.'],
+    ['breath-eight', 'Eight-beat breath', 'sustain', 2, 72, 'sustain', '0:8', 'OH', 'Breathe low, then spend the air slowly. Stop early if you run out.'],
+    ['run-double', 'Double five-note run', 'agility', 2, 84, 'legato', '0:.5 2:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 0:.5 2:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'NO', 'Two rounds on one breath, light and even.'],
+    ['long-scale', 'Octave-and-a-half arpeggio', 'agility', 3, 116, 'legato', '0 4 7 12 16 19 17 14 11 7 5 2 0:2', 'LA', 'A classic studio warmup. Stay light through the top.'],
+    ['solfege-five', 'Solfège five', 'interval', 1, 84, 'normal', '0 2 4 5 7:2 5 4 2 0:2', 'DO RE MI FA SOL FA MI RE DO', 'Connect each name to its sound.'],
+    ['solfege-scale', 'Solfège scale', 'interval', 2, 88, 'normal', '0 2 4 5 7 9 11 12:2', 'DO RE MI FA SOL LA TI DO', 'Feel how Ti pulls up to Do.'],
+    ['interval-ladder', 'Intervals from Do', 'interval', 2, 80, 'normal', '0 2 0 4 0 5 0 7 0:2', 'DO RE DO MI DO FA DO SOL DO', 'Come back to exactly the same Do every time.'],
+    ['third-colors', 'Major and minor thirds', 'interval', 2, 80, 'normal', '0 4 7:2 0 3 7:2 0:2', 'NU', 'Only the middle note changes. Hear it before you sing it.'],
+    ['cool-sigh', 'Cooldown sigh', 'cooldown', 1, 72, 'legato', '4:2 2:2 0:4', 'HUM', 'Softer each time.'],
     ['cool-oo', 'Soft landing', 'cooldown', 1, 76, 'legato', '7:1 5:1 4:1 2:1 0:3', 'OO', 'Let the sound get smaller as it falls.'],
   ];
   VJ.CATEGORIES = {
     scale: 'Scales', arpeggio: 'Arpeggios', octave: 'Octaves', legato: 'Legato', staccato: 'Staccato',
     sustain: 'Sustained notes', agility: 'Agility', chromatic: 'Chromatic', hum: 'Humming', trill: 'Lip trills',
-    melody: 'Melodies', vowel: 'Vowels', cooldown: 'Cooldown', custom: 'Your exercises',
+    melody: 'Melodies', interval: 'Intervals and solfège', vowel: 'Vowels', cooldown: 'Cooldown', custom: 'Your exercises',
+  };
+  VJ.GOALS = {
+    scale: 'pitch control and an even tone', arpeggio: 'clean jumps between chord notes', octave: 'moving between low and high voice', legato: 'a connected line and smooth register changes',
+    staccato: 'quick, clear note starts', sustain: 'breath control and steady pitch', agility: 'speed and flexibility', chromatic: 'fine semitone hearing and tuning', hum: 'resonance with little effort',
+    trill: 'steady airflow and a relaxed warmup', melody: 'musical memory and phrasing', vowel: 'clear vowels on a steady pitch', interval: 'ear and voice together', cooldown: 'easing the voice back to rest', custom: 'whatever you wrote it for',
   };
   VJ.LEVELS = ['', 'Gentle', 'Moderate', 'Advanced'];
 
@@ -64,6 +78,7 @@
   VJ.SYLLABLES = {
     AH: 'ah', EH: 'eh', EE: 'ee', OH: 'oh', OO: 'ooh', MA: 'mah', ME: 'meh', MI: 'mee', MO: 'moh', MU: 'moo',
     NA: 'nah', NE: 'neh', NI: 'nee', NO: 'no', NU: 'noo', MUM: 'mum', NAY: 'nay', GEE: 'ghee', LA: 'lah', LI: 'lee',
+    DO: 'doh', RE: 'ray', FA: 'fah', SOL: 'sole', TI: 'tee', NG: 'the end of the word sing',
     HUM: 'a gentle hum', BRR: 'a lip trill',
   };
   VJ.SYLLABLE_SETS = ['AH EH EE OH OO', 'MA ME MI MO MU', 'NA NE NI NO NU', 'LA LI', 'NAY GEE MUM'].map(s => s.split(' '));

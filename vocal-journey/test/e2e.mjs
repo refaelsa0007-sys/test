@@ -9,7 +9,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const part = process.argv[2];
 if (!part) {
   const { spawn } = await import('node:child_process');
-  const codes = await Promise.all(['instant', 'calibration', 'session', 'flow', 'pages', 'phone'].map(n => new Promise(r => spawn(process.execPath, [process.argv[1], n], { stdio: 'inherit', timeout: 100000 }).on('exit', c => r(c)))));
+  const codes = await Promise.all(['ear', 'instant', 'calibration', 'session', 'flow', 'pages', 'phone'].map(n => new Promise(r => spawn(process.execPath, [process.argv[1], n], { stdio: 'inherit', timeout: 100000 }).on('exit', c => r(c)))));
   process.exit(codes.some(c => c !== 0) ? 1 : 0);
 }
 const out = process.env.SHOTS || 'test-shots'; mkdirSync(out, { recursive: true });
@@ -40,12 +40,36 @@ const noOverflow = async (p, name) => { const w = await p.evaluate(() => [docume
 
 // Independent parts. The runner below starts each one in its own process, in parallel.
 const parts = {
+  async ear() {
+    const p = await open({ width: 1200, height: 860 });
+    await p.evaluate(() => { location.hash = 'ear'; });
+    const card = n => p.locator('.card', { hasText: n }).getByRole('button', { name: 'Start' });
+    await p.screenshot({ path: out + '/ear.png' });
+    // Sung answers through the real detector: right note, then a wrong one.
+    await card('Sing the interval').click(); await p.getByText('Now sing').waitFor();
+    const target = () => p.evaluate(() => { const t = document.querySelector('.ear h2').textContent; const iv = Object.keys(VJ.INTERVALS).find(i => t.includes(' ' + VJ.INTERVALS[i][0].toLowerCase() + ' ')); return window.__ref + +iv; });
+    await p.evaluate(() => { const f = VJ.audio.play; VJ.audio.play = function (m, o) { window.__ref = m; return f.call(this, m, o); }; }); await p.getByRole('button', { name: 'Hear it again' }).click(); await p.waitForTimeout(300); await p.getByText('Now sing').waitFor();
+    await p.evaluate(m => __sing(m, 1.3), await target()); await p.getByText(/^Right\. You sang/).waitFor({ timeout: 5000 }); await p.screenshot({ path: out + '/ear-sing.png' });
+    await p.getByRole('button', { name: 'Next' }).click(); await p.getByText('Now sing').waitFor(); await p.evaluate(m => __sing(m + 2, 1.3), await target()); await p.getByText(/Not this time\. You sang .*too high/).waitFor({ timeout: 5000 });
+    await p.getByRole('button', { name: 'End' }).click(); await p.getByText('1 of 2 right').waitFor(); await p.getByRole('button', { name: 'All ear' }).click();
+    for (const n of ['Name the interval', 'Name the chord', 'Find the scale degree', 'Higher or lower']) {
+      await card(n).click(); for (let i = 0; i < 10; i++) { await p.locator('.choices button').first().click(); if (!i) await p.screenshot({ path: `${out}/ear-${n.split(' ').pop()}.png` }); await p.getByRole('button', { name: i < 9 ? 'Next' : 'See result' }).click(); }
+      await p.getByText(/of 10 right/).waitFor(); await p.getByRole('button', { name: 'All ear' }).click();
+    }
+    assert.equal(await p.evaluate(() => Object.keys(VJ.store.data.ear).length), 5); assert.deepEqual(p.errs, []);
+  },
   // A new visitor presses Start and sings an octave higher: no set-up, and the app follows.
   async instant() {
     const p = await open({ width: 1200, height: 860 });
-    await p.evaluate(() => { VJ.store.set({ speech: false, tempo: 1.5 }); window.__cents = 1200; });
+    await p.evaluate(() => { VJ.store.set({ speech: false, tempo: 1.5 }); window.__cents = 1200; window.__clicks = []; const k = VJ.audio.click; VJ.audio.click = function (t, a) { __clicks.push([t, t - this.now]); return k.call(this, t, a); }; window.__counts = []; });
+    await p.evaluate(() => { const o = setInterval(() => { const s = VJ.runner?.state; if (s?.phase === 'ready' && __counts.at(-1) !== s.count) __counts.push(s.count); if (__counts.length >= 4) clearInterval(o); }, 10); });
     await p.getByRole('button', { name: 'Start daily warmup' }).click();
     await p.waitForFunction(() => VJ.runner?.attempts.length >= 1, null, { timeout: 25000 });
+    // The pulse must be perfectly even from the demonstration to the last sung beat.
+    const k = await p.evaluate(() => ({ c: __clicks, n: __counts, beat: VJ.runner.state.melody.beat }));
+    assert.deepEqual(k.n, [1, 2, 3, 4]); assert.ok(k.c.length >= 12);
+    k.c.forEach(([t, ahead], i) => { assert.ok(ahead > 0.05, 'late click'); if (i) assert.ok(Math.abs(t - k.c[i - 1][0] - k.beat) < 0.001, `uneven beat ${i}`); });
+    console.log(`ok steady pulse, ${k.c.length} clicks`);
     await p.evaluate(() => { window.__cents = 0; });
     await p.waitForFunction(() => VJ.runner.attempts.length >= 2, null, { timeout: 25000 });
     const a = await p.evaluate(() => ({ range: VJ.store.data.range, at: VJ.runner.attempts.map(a => [a.root, a.result.octaveShift, a.result.ok]) }));
@@ -137,7 +161,7 @@ const parts = {
   async phone() {
     // Phone layout.
     const m = await open({ width: 375, height: 700 }, { hasTouch: true, isMobile: true }); await m.evaluate(() => VJ.store.setRange(48, 67, 'manual'));
-    for (const v of ['train', 'exercises', 'piano', 'builder', 'progress', 'setup']) { await m.goto(url + '#' + v); await m.reload(); await m.waitForTimeout(250); await noOverflow(m, v); await m.screenshot({ path: `${out}/m-${v}.png` }); }
+    for (const v of ['train', 'exercises', 'ear', 'piano', 'builder', 'progress', 'setup']) { await m.goto(url + '#' + v); await m.reload(); await m.waitForTimeout(250); await noOverflow(m, v); await m.screenshot({ path: `${out}/m-${v}.png` }); }
     await m.goto(url + '#train'); await m.reload(); await m.evaluate(singer); await m.evaluate(() => { VJ.store.set({ mode: 'pitch' }); }); await m.getByRole('button', { name: /^Start/ }).click();
     await m.waitForFunction(() => VJ.runner?.state.phase === 'sing' && VJ.runner.playhead > 1.5, null, { timeout: 25000 }); await noOverflow(m, 'session'); await m.screenshot({ path: out + '/m-sing.png' });
     assert.deepEqual(m.errs, []); console.log('ok phone');

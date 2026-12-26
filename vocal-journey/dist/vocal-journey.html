@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Vocal Journey – AI Vocal Coach</title>
-<meta name="claude:search" content="An interactive vocal coach and singing trainer with a playable piano. The piano plays a phrase, the singer repeats it, and the microphone measures pitch, timing and steadiness on each note before moving up or down a semitone. Includes warmups, scales, a tuner, an exercise builder and progress charts. Dark red concert-hall look.">
+<meta name="claude:search" content="An interactive vocal coach and singing trainer with a playable piano. The piano plays a phrase, the singer repeats it, and the microphone measures pitch, timing and steadiness on each note before moving up or down a semitone. Includes warmups, scales, ear training for intervals and chords, a tuner, an exercise builder and progress charts. Dark red concert-hall look.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#12070b">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -102,6 +102,9 @@ summary { cursor: pointer; min-height: 44px; display: flex; align-items: center;
 .modal { position: fixed; inset: 0; z-index: 20; background: #0b0406d9; display: grid; place-items: center; padding: 16px; overflow: auto; } .modal > div { background: var(--panel); border-radius: 18px; padding: 24px; width: min(560px, 100%); }
 .tuner { text-align: center; } .tuner .note { font: 72px/1.1 var(--head); min-height: 80px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.ear { text-align: center; } .ear .row { justify-content: center; } .ear .meters { text-align: left; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; } .choices button { min-height: 56px; } .choices .yes { background: #2f7a55; border-color: #2f7a55; } .choices .nope { background: #8d3a33; border-color: #8d3a33; }
+@media (max-width: 820px) { .nav button { font-size: 13px; padding-inline: 0; } }
 </style>
 </head>
 <body>
@@ -485,6 +488,16 @@ globalThis.VJ = globalThis.VJ || {};
       }
       if (tau < 0) tau = bestTau;
       if (tau < tauMin || tau >= tauMax) return { freq: 0, confidence: 0 };
+      // Sub-octave guard: breath noise or uneven vocal-fold pulses can make two or
+      // three periods match slightly better than one. If a shorter lag is nearly as
+      // good, that shorter lag is the pitch.
+      let alt = 1;
+      for (const k of [3, 2]) {
+        const c = Math.round(tau / k); if (c - 1 <= tauMin) continue;
+        let q = c; for (let t = c - 1; t <= c + 1; t++) if (d[t] < d[q]) q = t;
+        if (k === 2) alt = d[q];
+        if (d[q] < 0.32 && d[q] < best + 0.14) { tau = q; alt = d[q]; break; } // confidence stays that of the full match
+      }
       // Refine at full rate.
       const w = W * dec, lo = Math.max(2, tau * dec - dec - 1), hi = tau * dec + dec + 1;
       const v = [];
@@ -500,7 +513,7 @@ globalThis.VJ = globalThis.VJ || {};
         const a = v[mi - 1], b = v[mi], c = v[mi + 1], den = a - 2 * b + c;
         if (den > 0) lag += (a - c) / (2 * den);
       }
-      return { freq: this.sr / lag, confidence: clamp(1 - best, 0, 1) };
+      return { freq: this.sr / lag, confidence: clamp(1 - best, 0, 1), alt };
     }
   };
 
@@ -512,10 +525,10 @@ globalThis.VJ = globalThis.VJ || {};
       this.ring = new Float32Array(this.yin.size);
       this.floor = -62;        // running noise-floor estimate, dBFS
       this.sensitivity = 0.5;  // 0..1, user setting
-      this.minConfidence = 0.8;
+      this.minConfidence = 0.72;
       this.reset();
     }
-    reset() { this.open = false; this.raw = []; this.smooth = null; this.lost = 0; }
+    reset() { this.open = false; this.raw = []; this.smooth = null; this.lost = 0; this.cycle = []; }
     get gate() {
       const margin = 14 - 10 * this.sensitivity, base = -44 - 16 * this.sensitivity;
       return clamp(this.floor + margin, base, -28);
@@ -532,16 +545,18 @@ globalThis.VJ = globalThis.VJ || {};
 
       const gate = this.gate;
       this.open = this.open ? db > gate - 4 : db > gate;   // hysteresis
-      let voiced = false, midi = null, freq = 0, confidence = 0;
+      let voiced = false, midi = null, freq = 0, confidence = 0, alt = 1, center = null;
       if (this.open) {
-        ({ freq, confidence } = this.yin.detect(r));
+        ({ freq, confidence, alt = 1 } = this.yin.detect(r));
         if (freq > 0 && confidence >= this.minConfidence) {
           voiced = true;
           midi = VJ.freqToMidi(freq);
+          // Do not fall an octave mid-note while the upper octave still fits.
+          if (alt < 0.45 && this.raw.length && Math.abs(midi + 12 - median(this.raw)) < 1) { midi += 12; freq *= 2; }
         }
       }
       // Learn the noise floor only from frames that are not a voice.
-      if (!voiced) this.floor += (db - this.floor) * (db < this.floor ? 0.2 : 0.008);
+      if (!voiced && confidence < 0.5) this.floor += (db - this.floor) * (db < this.floor ? 0.2 : 0.008);
       this.floor = clamp(this.floor, -90, -40);
 
       if (voiced) {
@@ -551,11 +566,16 @@ globalThis.VJ = globalThis.VJ || {};
         const m = median(this.raw);            // removes one-frame octave blips
         this.smooth = this.smooth === null || Math.abs(m - this.smooth) > 0.8
           ? m : this.smooth + (m - this.smooth) * 0.45;
-      } else if (++this.lost > 4) { this.raw = []; this.smooth = null; }
+        // Centre of the last vibrato cycle (about 0.2 s), restarted on a new note.
+        this.cycle.push({ t, m });
+        while (t - this.cycle[0].t > 0.2) this.cycle.shift();
+        if (this.cycle.length > 4 && this.cycle.slice(-4).every(x => Math.abs(x.m - this.cycle[0].m) > 1.6)) this.cycle = this.cycle.slice(-4);
+        center = VJ.mean(this.cycle.map(x => x.m));
+      } else if (++this.lost > 4) { this.cycle = []; this.raw = []; this.smooth = null; }
 
       return {
         t: t - this.ring.length / this.sr / 2,   // centre of the analysis window
-        db, gate, voiced, confidence, freq,
+        db, gate, voiced, confidence, freq, alt, center,
         midi: voiced ? median(this.raw) : null,
         smooth: voiced ? this.smooth : null,
       };
@@ -591,8 +611,8 @@ globalThis.VJ = globalThis.VJ || {};
     ['long-steps', 'Two-level sustain', 'sustain', 1, 76, 'sustain', '0:3 2:3 0:4', 'OH', 'Move once, then settle quickly.'],
     ['long-fifth', 'Sustained fifth', 'sustain', 2, 76, 'sustain', '0:3 7:4 0:3', 'AH', 'Keep the upper note calm and level.'],
     ['agile-climb', 'Climbing turns', 'agility', 3, 88, 'legato', '0:.5 2:.5 4:.5 2:.5 4:.5 5:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'NI', 'Fast notes need less weight, not more.'],
-    ['agile-turn', 'Quick ornament', 'agility', 2, 84, 'legato', '0:1 2:.5 0:.5 -1:.5 0:.5 4:1 2:.5 0:1.5', 'NA', 'Keep the ornament small and relaxed.'],
-    ['agile-nine', 'Nine-note run', 'agility', 3, 96, 'legato', '0:.5 2:.5 4:.5 5:.5 7:.5 9:.5 11:.5 12:.5 14:1 12:.5 11:.5 9:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'LA', 'Feel it in groups of four.'],
+    ['agile-turn', 'Quick ornament', 'agility', 2, 84, 'legato', '0:1 2:.5 0:.5 -1:.5 0:.5 4:1 2:1 0:2', 'NA', 'Keep the ornament small and relaxed.'],
+    ['agile-nine', 'Nine-note run', 'agility', 3, 96, 'legato', '0:.5 2:.5 4:.5 5:.5 7:.5 9:.5 11:.5 12:.5 14:.5 12:.5 11:.5 9:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'LA', 'Feel it in groups of four.'],
     ['chrom-creep', 'Chromatic creep', 'chromatic', 3, 92, 'legato', '0 1 2 3 4 3 2 1 0:2', 'NE', 'Every step is the same small size.'],
     ['chrom-neighbour', 'Close neighbors', 'chromatic', 2, 84, 'legato', '0 1 0 -1 0:2', 'NU', 'Lean gently to each side and return home.'],
     ['hum-three', 'Gentle hum', 'hum', 1, 76, 'legato', '0:1 2:1 4:2 2:1 0:3', 'HUM', 'Lips closed, teeth apart, as quiet as you like.'],
@@ -605,13 +625,27 @@ globalThis.VJ = globalThis.VJ || {};
     ['vowel-chain', 'Vowel chain', 'vowel', 1, 72, 'legato', '0 0 0 0 0:2', 'AH EH EE OH OO', 'Change only the vowel. The pitch stays still.'],
     ['vowel-steps', 'M-vowel staircase', 'vowel', 1, 84, 'normal', '0 2 4 5 7:2', 'MA ME MI MO MU', 'Same space in the mouth for every vowel.'],
     ['vowel-n', 'N-vowel descent', 'vowel', 1, 88, 'normal', '7 5 4 2 0:2', 'NA NE NI NO NU', 'Let the N start the sound for you.'],
-    ['cool-sigh', 'Cooldown sigh', 'cooldown', 1, 72, 'legato', '4:1.5 2:1.5 0:3', 'HUM', 'Softer each time.'],
+    ['siren', 'Octave siren', 'legato', 1, 80, 'legato', '0:2 12:2 0:4', 'OO', 'Slide smoothly through every pitch, like a siren, with no bump in the middle.'],
+    ['ng-five', 'NG resonance', 'hum', 1, 84, 'legato', '7 5 4 2 0:2', 'NG', 'Hold the end of the word "sing" and feel the buzz behind the nose.'],
+    ['breath-eight', 'Eight-beat breath', 'sustain', 2, 72, 'sustain', '0:8', 'OH', 'Breathe low, then spend the air slowly. Stop early if you run out.'],
+    ['run-double', 'Double five-note run', 'agility', 2, 84, 'legato', '0:.5 2:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 0:.5 2:.5 4:.5 5:.5 7:.5 5:.5 4:.5 2:.5 0:2', 'NO', 'Two rounds on one breath, light and even.'],
+    ['long-scale', 'Octave-and-a-half arpeggio', 'agility', 3, 116, 'legato', '0 4 7 12 16 19 17 14 11 7 5 2 0:2', 'LA', 'A classic studio warmup. Stay light through the top.'],
+    ['solfege-five', 'Solfège five', 'interval', 1, 84, 'normal', '0 2 4 5 7:2 5 4 2 0:2', 'DO RE MI FA SOL FA MI RE DO', 'Connect each name to its sound.'],
+    ['solfege-scale', 'Solfège scale', 'interval', 2, 88, 'normal', '0 2 4 5 7 9 11 12:2', 'DO RE MI FA SOL LA TI DO', 'Feel how Ti pulls up to Do.'],
+    ['interval-ladder', 'Intervals from Do', 'interval', 2, 80, 'normal', '0 2 0 4 0 5 0 7 0:2', 'DO RE DO MI DO FA DO SOL DO', 'Come back to exactly the same Do every time.'],
+    ['third-colors', 'Major and minor thirds', 'interval', 2, 80, 'normal', '0 4 7:2 0 3 7:2 0:2', 'NU', 'Only the middle note changes. Hear it before you sing it.'],
+    ['cool-sigh', 'Cooldown sigh', 'cooldown', 1, 72, 'legato', '4:2 2:2 0:4', 'HUM', 'Softer each time.'],
     ['cool-oo', 'Soft landing', 'cooldown', 1, 76, 'legato', '7:1 5:1 4:1 2:1 0:3', 'OO', 'Let the sound get smaller as it falls.'],
   ];
   VJ.CATEGORIES = {
     scale: 'Scales', arpeggio: 'Arpeggios', octave: 'Octaves', legato: 'Legato', staccato: 'Staccato',
     sustain: 'Sustained notes', agility: 'Agility', chromatic: 'Chromatic', hum: 'Humming', trill: 'Lip trills',
-    melody: 'Melodies', vowel: 'Vowels', cooldown: 'Cooldown', custom: 'Your exercises',
+    melody: 'Melodies', interval: 'Intervals and solfège', vowel: 'Vowels', cooldown: 'Cooldown', custom: 'Your exercises',
+  };
+  VJ.GOALS = {
+    scale: 'pitch control and an even tone', arpeggio: 'clean jumps between chord notes', octave: 'moving between low and high voice', legato: 'a connected line and smooth register changes',
+    staccato: 'quick, clear note starts', sustain: 'breath control and steady pitch', agility: 'speed and flexibility', chromatic: 'fine semitone hearing and tuning', hum: 'resonance with little effort',
+    trill: 'steady airflow and a relaxed warmup', melody: 'musical memory and phrasing', vowel: 'clear vowels on a steady pitch', interval: 'ear and voice together', cooldown: 'easing the voice back to rest', custom: 'whatever you wrote it for',
   };
   VJ.LEVELS = ['', 'Gentle', 'Moderate', 'Advanced'];
 
@@ -631,6 +665,7 @@ globalThis.VJ = globalThis.VJ || {};
   VJ.SYLLABLES = {
     AH: 'ah', EH: 'eh', EE: 'ee', OH: 'oh', OO: 'ooh', MA: 'mah', ME: 'meh', MI: 'mee', MO: 'moh', MU: 'moo',
     NA: 'nah', NE: 'neh', NI: 'nee', NO: 'no', NU: 'noo', MUM: 'mum', NAY: 'nay', GEE: 'ghee', LA: 'lah', LI: 'lee',
+    DO: 'doh', RE: 'ray', FA: 'fah', SOL: 'sole', TI: 'tee', NG: 'the end of the word sing',
     HUM: 'a gentle hum', BRR: 'a lip trill',
   };
   VJ.SYLLABLE_SETS = ['AH EH EE OH OO', 'MA ME MI MO MU', 'NA NE NI NO NU', 'LA LI', 'NAY GEE MUM'].map(s => s.split(' '));
@@ -737,28 +772,49 @@ globalThis.VJ = globalThis.VJ || {};
     return null;
   };
 
-  // Wander of the held pitch, in cents. Averaging over one vibrato cycle first
-  // means a natural vibrato is not punished.
-  const wander = fr => {
-    if (fr.length < 8 || fr[fr.length - 1].t - fr[0].t < 0.28) return null;
-    const s = [];
-    for (let i = 0; i < fr.length; i++) {
-      const near = fr.filter(g => Math.abs(g.t - fr[i].t) <= 0.09);
-      if (fr[i].t - fr[0].t >= 0.08 && fr[fr.length - 1].t - fr[i].t >= 0.08) s.push(mean(near.map(g => g.midi)));
-    }
-    if (s.length < 3) return null;
+  const smoothOver = (fr, w) => fr.map(f => mean(fr.filter(g => Math.abs(g.t - f.t) <= w / 2).map(g => g.midi)));
+  // Vibrato: a regular 3.5 to 8.5 Hz wave around the note. Returns null if there is none.
+  VJ.findVibrato = fr => {
+    if (fr.length < 12 || fr[fr.length - 1].t - fr[0].t < 0.35) return null;
+    const base = smoothOver(fr, 0.2), x = fr.map((f, i) => f.midi - base[i]);
+    const amp = Math.sqrt(2 * mean(x.map(v => v * v)));
+    if (amp < 0.12) return null;
+    const cross = [];
+    for (let i = 1; i < x.length; i++) if (x[i - 1] <= 0 && x[i] > 0) { const t = fr[i - 1].t + (fr[i].t - fr[i - 1].t) * -x[i - 1] / (x[i] - x[i - 1]); if (!cross.length || t - cross[cross.length - 1] > 0.08) cross.push(t); }
+    if (cross.length < 3) return null;
+    const gaps = cross.slice(1).map((t, i) => t - cross[i]), g = median(gaps), rate = 1 / g;
+    if (rate < 3.5 || rate > 8.5 || gaps.filter(v => Math.abs(v - g) < g * 0.35).length < gaps.length * 0.65) return null;
+    return { rate, extent: amp * 100, period: g };
+  };
+  // The held pitch: its centre, its slow wander in cents, and any vibrato. Averaging
+  // over whole vibrato cycles means vibrato never costs pitch or stability points.
+  const holdOf = fr => {
+    const vib = VJ.findVibrato(fr), len = fr[fr.length - 1].t - fr[0].t, w = vib ? vib.period : 0.18;
+    const mid = f => f.t - fr[0].t >= w * 0.48 && fr[fr.length - 1].t - f.t >= w * 0.48;
+    const s = smoothOver(fr, w).filter((_, i) => mid(fr[i]));
+    if (fr.length < 8 || len < 0.28 || s.length < 3) return { center: median(fr.map(f => f.midi)), wander: null, vib: null };
     const m = mean(s);
-    return 100 * Math.sqrt(mean(s.map(x => (x - m) ** 2)));
+    return { center: vib ? median(s) : median(fr.map(f => f.midi)), wander: 100 * Math.sqrt(mean(s.map(v => (v - m) ** 2))), vib };
   };
 
+  VJ.heldPitch = fr => holdOf(fr).center;
+
   // frames: tracker frames with t in seconds from the start of the phrase.
-  VJ.evaluate = (frames, melody, difficulty = 'steady') => {
+  VJ.evaluate = (frames, melody, difficulty = 'steady', shift = 0) => {
     const { notes, beat } = melody, D = VJ.DIFFICULTY[difficulty];
-    const v = frames.filter(f => f.voiced && f.t > -0.35);
+    // A frame an octave under the expected note, whose upper octave fits the sound
+    // almost as well, is a detector ambiguity. Resolve it with the melody.
+    const v = frames.filter(f => f.voiced && f.t > -0.35).map(f => {
+      if (!((f.alt ?? 1) < 0.45)) return f;
+      const n = notes.find(n => f.t < n.start + n.slot) || notes[notes.length - 1];
+      return Math.abs(f.midi + 12 - n.midi) < 1.5 ? { ...f, midi: f.midi + 12 } : f;
+    });
     const voicedSec = v.length * (frames.length > 1 ? (frames[frames.length - 1].t - frames[0].t) / (frames.length - 1) : 0);
     if (v.length < 6 || voicedSec < 0.12) return { noVoice: true, ok: false, overall: 0, pitch: 0, timing: 0, stability: null, completion: 0, notes: notes.map(n => ({ ...n, sung: false, matched: false })) };
 
-    const path = VJ.align(v, notes, beat);
+    // Align on a lightly smoothed contour so a wide vibrato cannot trip into the next note.
+    const line = v.map((f, i) => { const near = []; for (let k = i; k >= 0 && f.t - v[k].t <= 0.05; k--) near.push(v[k].midi); for (let k = i + 1; k < v.length && v[k].t - f.t <= 0.05; k++) near.push(v[k].midi); return { t: f.t, midi: mean(near) }; });
+    const path = VJ.align(line, notes, beat);
     const hop = voicedSec / v.length;
     const out = notes.map(n => {
       const fr = v.filter((_, i) => path[i] === n.i);
@@ -768,7 +824,8 @@ globalThis.VJ = globalThis.VJ || {};
       const a = fr[0].t, z = fr[fr.length - 1].t, len = z - a;
       const core = fr.filter(f => f.t >= a + Math.min(0.09, len * 0.25) && f.t <= z - Math.min(0.05, len * 0.12));
       const use = core.length >= 3 ? core : fr;
-      const raw = median(use.map(f => f.midi)) - n.midi;
+      const hold = holdOf(use);
+      const raw = hold.center - n.midi;
       const cents = foldOctave(raw) * 100;
       const octave = Math.abs(cents) <= 100 ? Math.round(raw / 12) : 0;
       return {
@@ -776,7 +833,7 @@ globalThis.VJ = globalThis.VJ || {};
         cents: octave ? cents : raw * 100, octave,
         matched: !octave && Math.abs(raw) <= 1 && dur >= need,
         pitch: octave ? 0 : ramp(Math.abs(raw * 100), D.full, D.zero),
-        wander: wander(use), held: dur / n.dur,
+        wander: hold.wander, vibrato: hold.vib, held: dur / n.dur,
       };
     });
     // Onset timing. A repeated note with no audible restart is left unmeasured.
@@ -804,12 +861,18 @@ globalThis.VJ = globalThis.VJ || {};
     if (stability !== null) parts.push([stability, 0.15]);
     const overall = parts.reduce((s, [x, k]) => s + x * k, 0) / parts.reduce((s, p) => s + p[1], 0);
 
-    let octaveShift = 0;
-    for (const k of [-2, -1, 1, 2]) if (out.filter(o => o.octave === k).length >= 0.6 * out.length) octaveShift = k;
+    let octaveShift = shift;
+    for (const k of [-2, -1, 1, 2]) if (!shift && out.filter(o => o.octave === k).length >= 0.6 * out.length) {
+      // The whole phrase in another octave is the same tune: score it there.
+      const r = VJ.evaluate(frames, { ...melody, notes: notes.map(n => ({ ...n, midi: n.midi + 12 * k })) }, difficulty, k);
+      r.notes.forEach((n, i) => { n.midi = notes[i].midi; });
+      return r;
+    }
     const avgCents = mean(sung.filter(o => !o.octave).map(o => o.cents));
     const ok = overall >= D.pass && completion >= 75 && pitch >= D.minPitch;
     out.forEach(o => { delete o.fr; });
-    const r = { ok, overall, pitch, timing, stability, completion, lag, octaveShift, avgCents, notes: out };
+    const vibrato = out.filter(o => o.vibrato).length;
+    const r = { ok, vibrato, overall, pitch, timing, stability, completion, lag, octaveShift, avgCents, notes: out };
     r.stars = !ok ? 0 : overall >= 92 ? 3 : overall >= 82 ? 2 : 1;
     r.message = VJ.feedback(r);
     return r;
@@ -817,10 +880,11 @@ globalThis.VJ = globalThis.VJ || {};
 
   // One specific, useful sentence.
   VJ.feedback = r => {
-    if (r.octaveShift) return `Right tune, but ${Math.abs(r.octaveShift) > 1 ? 'two octaves' : 'an octave'} ${r.octaveShift > 0 ? 'higher' : 'lower'} than the piano.`;
+    if (r.octaveShift && r.ok) return `In tune, in your own octave.`;
     const missed = r.notes.filter(n => !n.matched);
     const worst = r.notes.filter(n => n.sung && !n.octave).sort((a, b) => Math.abs(b.cents) - Math.abs(a.cents))[0];
     if (r.ok) {
+      if (r.vibrato && r.overall >= 80) return 'Lovely. Centered, with a natural vibrato.';
       if (r.overall >= 92) return 'Beautifully centered. Every note landed.';
       if (r.pitch < r.timing && worst && Math.abs(worst.cents) > 20) return `Good. ${VJ.noteName(worst.midi)} was a touch ${worst.cents > 0 ? 'sharp' : 'flat'}.`;
       if (r.timing < 75) return r.lag > 0.15 ? 'Good pitch. Start a little sooner next time.' : 'Good pitch. Keep the rhythm even.';
@@ -833,6 +897,83 @@ globalThis.VJ = globalThis.VJ || {};
     if (r.timing < 60) return 'The notes are there. Follow the beat more closely.';
     return worst ? `Aim ${worst.cents > 0 ? 'a little lower' : 'a little higher'} on ${VJ.noteName(worst.midi)}.` : 'Close. One more time.';
   };
+}
+</script>
+<script>
+// ===== js/ear.js =====
+// Ear training: question generator, adaptive levels and sung-answer listener.
+{
+  const { median, foldOctave, noteName } = VJ;
+  const pick = (a, r) => a[Math.floor(r() * a.length)];
+  VJ.INTERVALS = { 1: ['Minor second', 'One key up. Tense and close.'], 2: ['Major second', 'A normal scale step.'], 3: ['Minor third', 'The dark, sad third.'], 4: ['Major third', 'The bright third of a major chord.'], 5: ['Perfect fourth', 'Strong, with a pull upward.'], 6: ['Tritone', 'Exactly half an octave. Restless.'], 7: ['Perfect fifth', 'Open and very stable.'], 8: ['Minor sixth', 'Wide and wistful.'], 9: ['Major sixth', 'Wide, warm and bright.'], 10: ['Minor seventh', 'Wants to fall back down.'], 11: ['Major seventh', 'One key below the octave. Sharp tension.'], 12: ['Octave', 'The same note, higher.'] };
+  VJ.CHORDS = { maj: ['Major', [0, 4, 7], 'Bright and settled.'], min: ['Minor', [0, 3, 7], 'Darker. Only the middle note is lower.'], dim: ['Diminished', [0, 3, 6], 'Tight and unstable.'], aug: ['Augmented', [0, 4, 8], 'Floating, with no clear home.'], dom: ['Dominant seventh', [0, 4, 7, 10], 'Major with a pull to resolve.'], maj7: ['Major seventh', [0, 4, 7, 11], 'Soft and dreamy.'] };
+  const DEGREES = { 0: ['Do', '1, home'], 2: ['Re', '2, leans to Do or Mi'], 4: ['Mi', '3, gives the key its brightness'], 5: ['Fa', '4, pulls down to Mi'], 7: ['Sol', '5, strong and open'], 9: ['La', '6, soft and a little sad'], 11: ['Ti', '7, pulls up to Do'] };
+  const LV = {
+    interval: [[4, 7, 12], [2, 4, 5, 7, 12], [2, 3, 4, 5, 7, 12], [2, 3, 4, 5, 7, 9, 12], [1, 2, 3, 4, 5, 6, 7, 8, 9, 12], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]],
+    chord: [['maj', 'min'], ['maj', 'min', 'dim'], ['maj', 'min', 'dim', 'aug'], ['maj', 'min', 'dim', 'aug', 'dom'], ['maj', 'min', 'dim', 'aug', 'dom', 'maj7']],
+    degree: [[0, 4, 7], [0, 2, 4, 5, 7], [0, 2, 4, 5, 7, 9, 11]],
+    compare: [100, 60, 40, 25, 15, 10, 6],
+    match: [50, 40, 30, 25], singint: [[2, 4, 7], [2, 4, 5, 7, 12], [2, 3, 4, 5, 7, 9, 12], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]],
+  };
+  VJ.EAR = [
+    { id: 'match', name: 'Match the pitch', sing: true, desc: 'Hear one note, sing it and hold it.', trains: 'Hearing a note and finding it with your voice' },
+    { id: 'singint', name: 'Sing the interval', sing: true, desc: 'Hear a low note, sing the interval above it.', trains: 'Imagining a note before you sing it' },
+    { id: 'interval', name: 'Name the interval', desc: 'Two notes. How far apart are they?', trains: 'Recognizing distances between notes' },
+    { id: 'chord', name: 'Name the chord', desc: 'Major, minor, diminished and more.', trains: 'Hearing harmony' },
+    { id: 'degree', name: 'Find the scale degree', desc: 'Hear the key, then name the note as Do, Re, Mi…', trains: 'Feeling where a note sits in a key' },
+    { id: 'compare', name: 'Higher or lower', desc: 'Two notes that get closer and closer.', trains: 'Fine pitch discrimination' },
+  ];
+  VJ.earMax = k => LV[k].length;
+
+  // events: what to play. target: the note to sing. options/answer: the choices.
+  VJ.earQuestion = (kind, level, range, r = Math.random) => {
+    const lv = LV[kind][Math.min(level, LV[kind].length) - 1];
+    const root = 53 + Math.floor(r() * 10), ev = (m, at, dur, cents = 0) => ({ m, at, dur, cents });
+    if (kind === 'match') { const t = range.low + 2 + Math.floor(r() * Math.max(1, range.high - range.low - 3)); return { kind, prompt: 'Listen, then sing this note', target: t, tol: lv, events: [ev(t, 0, 1.4)], len: 1.6, explain: `The note was ${noteName(t)}.` }; }
+    if (kind === 'singint') {
+      const iv = pick(lv.filter(i => i <= range.high - range.low), r), lo = range.low + Math.floor(r() * (range.high - range.low - iv + 1));
+      return { kind, prompt: `Sing a ${VJ.INTERVALS[iv][0].toLowerCase()} above this note`, target: lo + iv, tol: 50, events: [ev(lo, 0, 1.4)], len: 1.6, full: [ev(lo, 0, 0.8), ev(lo + iv, 0.9, 1.4)], explain: `${VJ.INTERVALS[iv][0]}: ${noteName(lo)} to ${noteName(lo + iv)}. ${VJ.INTERVALS[iv][1]}` };
+    }
+    if (kind === 'interval') {
+      const iv = pick(lv, r), down = level >= 3 && r() < 0.4, play = i => down ? [ev(root + i, 0, 0.8), ev(root, 0.9, 1.3)] : [ev(root, 0, 0.8), ev(root + i, 0.9, 1.3)];
+      return { kind, prompt: `Which interval is this${down ? ' (going down)' : ''}?`, events: play(iv), as: id => play(+id), len: 2.2, options: lv.map(i => ({ id: String(i), label: VJ.INTERVALS[i][0] })), answer: String(iv), explain: `${VJ.INTERVALS[iv][0]}, ${iv} semitone${iv > 1 ? 's' : ''}. ${VJ.INTERVALS[iv][1]}` };
+    }
+    if (kind === 'chord') {
+      const c = pick(lv, r), play = id => { const n = VJ.CHORDS[id][1]; return [...n.map((x, i) => ev(root + x, i * 0.35, 0.33)), ...n.map(x => ev(root + x, n.length * 0.35 + 0.1, 1.6))]; };
+      return { kind, prompt: 'Which chord is this?', events: play(c), as: play, len: 3.2, options: lv.map(i => ({ id: i, label: VJ.CHORDS[i][0] })), answer: c, explain: `${VJ.CHORDS[c][0]}. ${VJ.CHORDS[c][2]}` };
+    }
+    if (kind === 'degree') {
+      const d = pick(lv, r), chord = (n, at, dur) => n.map(x => ev(root + x, at, dur)), key = [...chord([0, 4, 7], 0, 0.55), ...chord([0, 5, 9], 0.6, 0.55), ...chord([-1, 2, 7], 1.2, 0.55), ...chord([0, 4, 7], 1.8, 0.8)];
+      const play = id => [...key, ev(root + 12 * (level > 1 ? 1 : 0) + +id, 3, 1.4)];
+      return { kind, prompt: 'Which note of the key is the last one?', events: play(d), as: play, len: 4.4, options: lv.map(i => ({ id: String(i), label: DEGREES[i][0] })), answer: String(d), explain: `${DEGREES[d][0]} is scale degree ${DEGREES[d][1]}.` };
+    }
+    const up = r() < 0.5, m = root + 7;
+    return { kind, prompt: 'Is the second note higher or lower?', events: [ev(m, 0, 0.8), ev(m, 1, 1.1, up ? lv : -lv)], len: 2.1, options: [{ id: 'up', label: 'Higher' }, { id: 'down', label: 'Lower' }], answer: up ? 'up' : 'down', explain: `The second note was ${lv} cents ${up ? 'higher' : 'lower'}. 100 cents is one piano key.` };
+  };
+
+  // Three right in a row moves up a level; two wrong in a row moves down.
+  VJ.earStep = (s, right, max) => {
+    s.run = right ? Math.max(0, s.run) + 1 : Math.min(0, s.run) - 1;
+    if (s.run >= 3 && s.level < max) { s.level++; s.run = 0; return 1; }
+    if (s.run <= -2) { s.run = 0; if (s.level > 1) { s.level--; return -1; } }
+    return 0;
+  };
+
+  // Waits for one steadily held note in the live frames and measures it.
+  VJ.HeldNote = class {
+    constructor(need = 0.7) { this.need = need; this.f = []; this.progress = 0; }
+    push(f) {
+      if (!f.voiced) { if (this.f.length && f.t - this.f[this.f.length - 1].t > 0.15) { this.f = []; this.progress = 0; } return null; }
+      this.f.push(f);
+      const c = median(this.f.slice(-20).map(x => x.midi));
+      let i = this.f.length - 1; while (i > 0 && Math.abs(this.f[i - 1].midi - c) < 1.1) i--;
+      this.f = this.f.slice(i);
+      const d = f.t - this.f[0].t; this.progress = Math.min(1, d / this.need);
+      return d >= this.need ? VJ.heldPitch(this.f.slice(Math.floor(this.f.length / 5))) : null;
+    }
+  };
+  // Any octave is accepted, so every voice can answer.
+  VJ.earJudge = (q, sung) => { const cents = Math.round(foldOctave(sung - q.target) * 100); return { right: Math.abs(cents) <= q.tol, cents, sung }; };
 }
 </script>
 <script>
@@ -905,14 +1046,14 @@ globalThis.VJ = globalThis.VJ || {};
     buffer(m) { let b = this.cache.get(m); if (!b) this.cache.set(m, b = renderNote(this.ctx, m)); return b; }
 
     // Schedule a note. dur undefined = hold until the returned stop() is called.
-    play(midi, { when = 0, dur, vel = 0.7 } = {}) {
+    play(midi, { when = 0, dur, vel = 0.7, cents = 0 } = {}) {
       const c = this.ctx; if (!c) return () => {};
       const t = Math.max(when, c.currentTime + 0.004), src = c.createBufferSource(), g = c.createGain(), lp = c.createBiquadFilter();
-      src.buffer = this.buffer(midi);
+      src.buffer = this.buffer(midi); src.playbackRate.value = 2 ** (cents / 1200);
       lp.type = 'lowpass'; lp.frequency.value = 1400 + 7500 * vel; // softer touch, darker tone
       g.gain.setValueAtTime(0.55 * vel, t);
       src.connect(lp); lp.connect(g); g.connect(this.master); src.start(t);
-      const v = { stop: at => { const e = Math.max(at ?? c.currentTime, t); g.gain.cancelScheduledValues(e); g.gain.setValueAtTime(0.55 * vel, e); g.gain.setTargetAtTime(0, e, 0.07); try { src.stop(e + 0.5); } catch { /* already stopped */ } } };
+      const v = { stop: at => { if (at === undefined && c.currentTime < t) { try { src.stop(); } catch { /* ended */ } return; } const e = Math.max(at ?? c.currentTime, t); g.gain.cancelScheduledValues(e); g.gain.setValueAtTime(0.55 * vel, e); g.gain.setTargetAtTime(0, e, 0.07); try { src.stop(e + 0.5); } catch { /* already stopped */ } } };
       src.onended = () => this.voices.delete(v);
       this.voices.add(v);
       if (dur !== undefined) { g.gain.setTargetAtTime(0, t + dur, 0.07); src.stop(t + dur + 0.6); }
@@ -1048,7 +1189,7 @@ globalThis.VJ = globalThis.VJ || {};
 
   const fresh = () => ({
     settings: { mode: 'warmup', minutes: 10, difficulty: 'steady', tempo: 1, volume: 0.75, speech: true, metronome: true, sensitivity: 0.5, latency: 0, sylMode: 'auto', syl: 'MA', startOffset: 0 },
-    range: autoRange(0), rangeHistory: [], xp: 0, sessions: [], ex: {}, days: {}, badges: {}, custom: [], modes: {},
+    range: autoRange(0), rangeHistory: [], xp: 0, sessions: [], ex: {}, days: {}, badges: {}, custom: [], modes: {}, ear: {},
     best: { low: null, high: null, accuracy: 0, session: 0, keys: 0, streak: 0, memory: 0, reps: 0 },
   });
 
@@ -1071,6 +1212,7 @@ globalThis.VJ = globalThis.VJ || {};
     ['memory6', 'Six-note memory', 'Recall a 6-note melody', d => d.best.memory >= 6],
     ['octaves2', 'Two octaves', 'Match notes two octaves apart', d => d.best.low !== null && d.best.high - d.best.low >= 24],
     ['explorer', 'All-rounder', 'Try 6 training modes', d => Object.keys(d.modes).length >= 6],
+    ['ears', 'Golden ears', 'Answer 50 ear questions correctly', d => Object.values(d.ear).reduce((s, e) => s + e.right, 0) >= 50],
     ['composer', 'Own material', 'Save an exercise of your own', d => d.custom.length > 0],
   ].map(([id, name, how, test]) => ({ id, name, how, test }));
   VJ.totalSeconds = d => Object.values(d.days).reduce((s, x) => s + x.sec, 0);
@@ -1121,6 +1263,13 @@ globalThis.VJ = globalThis.VJ || {};
     lastDays(n) { return Array.from({ length: n }, (_, i) => { const dt = shiftDay(i - n + 1), k = VJ.dayKey(dt); return { key: k, date: dt, ...(this.data.days[k] || { sec: 0, reps: 0, ok: 0, pitch: 0 }) }; }); }
     checkBadges() { const got = []; for (const b of VJ.BADGES) if (!this.data.badges[b.id] && b.test(this.data)) { this.data.badges[b.id] = VJ.dayKey(); got.push(b); } return got; }
 
+    recordEar(kind, right, total, st, seconds) {
+      const D = this.data, e = D.ear[kind] ||= { right: 0, total: 0, level: 1 }, t = D.days[VJ.dayKey()] ||= { sec: 0, reps: 0, ok: 0, pitch: 0 }, xp = total * 2 + right * 3;
+      e.right += right; e.total += total; e.level = st.level; t.sec += Math.min(seconds, total * 40);
+      D.xp += xp; D.modes.ear = (D.modes.ear || 0) + 1; D.best.streak = Math.max(D.best.streak, this.streak());
+      this.checkBadges(); this.save(); return xp;
+    }
+
     // attempts: scored phrases from the session. Returns the finished report.
     recordSession({ mode, seconds, attempts, blocks }) {
       const D = this.data, heard = attempts.filter(a => !a.result.noVoice), ok = heard.filter(a => a.result.ok), day = VJ.dayKey();
@@ -1130,7 +1279,7 @@ globalThis.VJ = globalThis.VJ || {};
       const xp = Math.round(seconds / 60 * 6 + ok.reduce((s, a) => s + 6 + a.result.overall / 12, 0) + heard.length);
 
       // Only notes sung well inside a successful phrase count as comfortably matched.
-      const good = ok.flatMap(a => a.result.notes.filter(n => n.matched && n.pitch >= 60).map(n => n.midi));
+      const good = ok.flatMap(a => a.result.notes.filter(n => n.matched && n.pitch >= 60).map(n => Math.round(n.sungMidi ?? n.midi)));
       const low = good.length ? Math.min(...good) : null, high = good.length ? Math.max(...good) : null;
       const byEx = {};
       for (const a of heard) {
@@ -1181,7 +1330,8 @@ globalThis.VJ = globalThis.VJ || {};
 
   VJ.MODES = [
     { id: 'warmup', name: 'Daily warmup', desc: 'Hums, trills and easy scales', cats: ['scale', 'arpeggio', 'legato', 'vowel'], maxLevel: 2 },
-    { id: 'pitch', name: 'Pitch accuracy', desc: 'Land in the center of each note', cats: ['scale', 'arpeggio', 'chromatic', 'octave'] },
+    { id: 'pitch', name: 'Pitch accuracy', desc: 'Land in the center of each note', cats: ['interval', 'scale', 'arpeggio', 'chromatic', 'octave'] },
+    { id: 'ear', name: 'Ear training', desc: 'Intervals, chords, scale notes and tuning', view: 'ear' },
     { id: 'range', name: 'Vocal range exploration', desc: 'You decide when a key is far enough', cats: ['scale', 'arpeggio'], maxSpan: 7, explore: true },
     { id: 'agility', name: 'Vocal agility', desc: 'Quick notes, light touch', cats: ['agility', 'staccato', 'scale'] },
     { id: 'upper', name: 'Upper register practice', desc: 'The upper part of your comfortable range', cats: ['scale', 'arpeggio', 'staccato'], place: 0.6, maxSpan: 9 },
@@ -1204,7 +1354,7 @@ globalThis.VJ = globalThis.VJ || {};
     const k = Object.keys(v).sort((a, b) => v[a] - v[b])[0];
     return v[k] < 85 ? { area: k, value: Math.round(v[k]) } : null;
   };
-  const HELPS = { pitch: ['scale', 'arpeggio', 'chromatic'], timing: ['staccato', 'agility'], stability: ['sustain', 'legato'] };
+  const HELPS = { pitch: ['interval', 'scale', 'arpeggio', 'chromatic'], timing: ['staccato', 'agility'], stability: ['sustain', 'legato'] };
 
   VJ.buildPlan = (store, { mode = 'warmup', minutes = 10, exercise = null } = {}, rnd = Math.random) => {
     const { settings, range, ex: stats, sessions } = store.data;
@@ -1282,7 +1432,6 @@ globalThis.VJ = globalThis.VJ || {};
     // fraction = share of this block's time already used
     succeed(fraction) {
       this.mark('ok'); this.wins++; this.attempt = 0; this.quiet = 0;
-      if (this.slow < 1) this.slow = Math.min(1, this.slow + 0.08);
       if (this.leg === 'out') {
         if (!this.atLimit && fraction < (this.oneWay ? 1 : 0.5)) { this.go(this.root + this.sign); return { move: this.sign }; }
         if (this.oneWay) { this.done = true; return { done: true }; }
@@ -1422,22 +1571,27 @@ globalThis.VJ = globalThis.VJ || {};
         await this.speak(`${lead}${b.ex.name}. ${b.memory ? 'Remember the melody.' : how}`, `${lead}${shown}`);
         await this.speak('Listen to the piano.');
       }
+      // One steady pulse runs through demonstration, count-in and singing. Every
+      // sound is scheduled ahead on the audio clock, so screen work cannot delay it.
+      const beat = mel.beat, clicks = this.store.settings.metronome;
+      const beats = Math.ceil(mel.total / beat - 0.01), bars = Math.ceil(beats / 4) * 4;
+      const d0 = a.now + 0.15, c0 = d0 + bars * beat, s0 = c0 + 4 * beat;
+      a.playMelody(mel, d0);
+      if (clicks) for (let i = 0; i < bars; i++) a.click(d0 + i * beat, i % 4 === 0);
+      for (let i = 0; i < 4; i++) a.click(c0 + i * beat, i === 0);
+      if (!b.memory) a.play(mel.notes[0].midi, { when: c0, dur: beat * 1.3, vel: 0.4 }); // first note, faded before the entry
+      if (clicks) for (let i = 0; i < beats; i++) a.click(s0 + i * beat, i % 4 === 0);
       // 1. Demonstration: the microphone is not evaluated.
-      this.t0 = a.now + 0.12;
+      this.t0 = d0;
       this.set({ phase: 'demo', caption: 'Listen to the piano.' });
-      a.playMelody(mel, this.t0);
-      await this.at(this.t0 + mel.total + 0.1);
-      a.stopAll();
-      // 2. Countdown, with the first note as a reference that has faded by the entry.
-      const beat = clamp(mel.beat, 0.5, 0.9), c0 = a.now + 0.12;
-      this.t0 = c0 + 3 * beat;
-      if (!b.memory) a.play(mel.notes[0].midi, { when: c0, dur: beat * 1.3, vel: 0.4 });
-      for (let i = 0; i < 3; i++) { this.set({ phase: 'ready', count: 3 - i, caption: 'Get ready' }); a.click(c0 + i * beat, i === 0); await this.at(c0 + (i + 1) * beat - 0.02); }
+      await this.at(c0 - 0.01);
+      // 2. Count-in: 1, 2, 3, 4.
+      this.t0 = s0;
+      for (let i = 0; i < 4; i++) { this.set({ phase: 'ready', count: i + 1, caption: 'Get ready' }); await this.at(c0 + (i + 1) * beat - 0.01); }
       // 3. Sing. Only these frames reach the scoring engine.
       this.set({ phase: 'sing', caption: b.memory ? 'Sing it back from memory' : 'Sing' });
-      if (this.scored) this.mic.setMinConfidence(['trill', 'hum'].includes(b.ex.cat) || mel.notes.some(n => n.syl === 'HUM') ? 0.65 : 0.8);
+      if (this.scored) this.mic.setMinConfidence(['trill', 'hum'].includes(b.ex.cat) || mel.notes.some(n => n.syl === 'HUM') ? 0.65 : 0.72);
       this.frames = []; this.capture = this.scored;
-      if (this.store.settings.metronome) for (let t = 0, i = 0; t < mel.total - 0.05; t += mel.beat, i++) a.click(this.t0 + t, i === 0);
       await this.at(this.t0 + mel.total + 0.35 + (this.scored ? this.latency : 0));
       this.capture = false;
       if (this.scored) await this.judge(b, L, mel); else await this.selfCheck(b, L);
@@ -1455,6 +1609,7 @@ globalThis.VJ = globalThis.VJ || {};
       const r = VJ.evaluate(this.frames, mel, this.store.settings.difficulty);
       if (r.noVoice) r.message = 'I couldn’t hear a clear voice. Move closer to the microphone or raise its sensitivity.';
       this.attempts.push({ exId: b.ex.id, name: b.ex.name, root: L.root, result: r });
+      this.octave = r.octaveShift || 0;
       this.streak = r.ok ? this.streak + 1 : 0;
       this.set({ phase: 'review', result: r, caption: r.message });
       let d;
@@ -1471,19 +1626,15 @@ globalThis.VJ = globalThis.VJ || {};
         // succeed() on the way back from the limit handles the turn
         d = L.leg === 'back' && L.root !== L.start ? (L.mark('ok'), L.wins++, L.go(L.root - L.sign), { move: -L.sign, turned: true }) : L.succeed(Math.min(0.4, b.used / b.budget));
         this.set({ phase: 'review' });
-      } else if (r.octaveShift && !b.octaved) {
-        // Follow the singer's own octave when the exercise still fits their range.
+      } else if (r.octaveShift && !b.octaved && this.store.data.range.source === 'auto') {
+        // No range chosen: move the exercises to the octave the singer uses.
         b.octaved = true;
         const R = this.store.data.range;
-        let to = L.root + 12 * r.octaveShift;
-        L.mark('no');
-        if (R.source === 'auto') {               // no range chosen: adopt the octave they sang in
-          const k = clamp(Math.sign(r.octaveShift) + (R.low < 48 ? -1 : R.low > 48 ? 1 : 0), -1, 1);
-          this.store.autoOctave(k);
-          Object.assign(L, VJ.rootLimits(b.ex, this.store.data.range));
-          to = clamp(to, L.floor, L.ceil);
-        }
-        if (to >= L.floor && to <= L.ceil) { L.start = to; L.go(to); d = { octave: true }; } else { L.go(L.root); d = { retry: true }; }
+        this.store.autoOctave(clamp(Math.sign(r.octaveShift) + (R.low < 48 ? -1 : R.low > 48 ? 1 : 0), -1, 1));
+        L.mark(r.ok ? 'ok' : 'no'); if (r.ok) L.wins++;
+        const from = L.root; Object.assign(L, VJ.rootLimits(b.ex, this.store.data.range));
+        L.start = clamp(from + 12 * r.octaveShift, L.floor, L.ceil); L.go(L.start);
+        d = { octave: true };
       } else d = r.ok ? L.succeed(b.used / b.budget) : L.fail(r.noVoice);
       await this.apply(b, L, d, r);
     }
@@ -1493,10 +1644,9 @@ globalThis.VJ = globalThis.VJ || {};
       await this.wait(r ? 1.1 : 0.2);
       if (b.memory && r && r.ok) { b.len = Math.min(10, (b.len || 3) + (L.wins % 2 === 0 ? 1 : 0)); }
       if (d.quiet >= 3) { this.set({ micHelp: true }); this.pause(); this.set({ caption: 'I still can’t hear you' }); return; }
-      const say = r && r.octaveShift ? r.message : null;
       if (d.quiet) await this.speak('I couldn’t hear you. Let’s try that again.', r.message);
       else if (d.octave) await this.speak('Let’s use your own octave.');
-      else if (d.retry) await this.speak(say || 'Listen again, then try once more.');
+      else if (d.retry) await this.speak('Listen again, then try once more.');
       else if (d.slower) await this.speak('Try again at a slower tempo.');
       else if (d.easier) await this.speak('Stay within your comfortable vocal range.', 'Stay within your comfortable vocal range. Let’s use an easier key.');
       else if (d.gaveUp) await this.speak('Good effort. Let’s move on.');
@@ -1551,7 +1701,7 @@ globalThis.VJ = globalThis.VJ || {};
     }, [fKey, whites]);
     const last = useRef({});
     useFrame(() => {
-      const p = playing ? playing() : null, f = mic.live, s = listen && f.voiced ? Math.round(f.smooth ?? f.midi) : null, l = last.current;
+      const p = playing ? playing() : null, f = mic.live, s = listen && f.voiced ? Math.round(f.center ?? f.midi) : null, l = last.current;
       if (l.p !== p) { keys.current[l.p]?.classList.remove('playing'); keys.current[p]?.classList.add('playing'); l.p = p; }
       if (l.s !== s) { keys.current[l.s]?.classList.remove('sung'); keys.current[s]?.classList.add('sung'); l.s = s; }
     });
@@ -1624,17 +1774,19 @@ globalThis.VJ = globalThis.VJ || {};
       if (active && ph >= 0 && ph <= M.total) { g.fillStyle = '#fbf3ea'; g.fillRect(X(ph), 0, 2, H); }
       // Measured pitch only. Gaps are left where no voice was detected.
       const F = runner.frames;
+      // Someone singing in another octave sees their curve on the melody, not off the edge.
+      const vs = F.filter(f => f.voiced), oct = R && !R.noVoice ? 12 * (R.octaveShift || 0) : vs.length > 8 ? 12 * Math.round(VJ.median(vs.map(f => { const n = M.notes.find(n => f.t < n.start + n.slot) || M.notes[M.notes.length - 1]; return f.midi - n.midi; })) / 12) : 0;
       if (F.length && ['sing', 'review', 'comfort'].includes(phase)) {
         g.lineWidth = 3.5; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#5ed3ee'; g.beginPath(); let pen = false, pm = 0;
         for (const f of F) {
           if (!f.voiced || f.t < -0.2) { pen = false; continue; }
-          const m = f.smooth, y = clamp(Y(m), 5, H - 5), x = X(f.t);
+          const m = f.smooth - oct, y = clamp(Y(m), 5, H - 5), x = X(f.t);
           if (pen && Math.abs(m - pm) < 3) g.lineTo(x, y); else g.moveTo(x, y);
           pen = true; pm = m;
         }
         g.stroke();
         const f = F[F.length - 1];
-        if (phase === 'sing' && f.voiced) { const y = clamp(Y(f.smooth), 6, H - 6); g.beginPath(); g.arc(X(f.t), y, 6, 0, 7); g.fillStyle = '#5ed3ee'; g.fill(); if (f.smooth > hi || f.smooth < lo) { g.fillStyle = '#fbf3ea'; g.textAlign = 'center'; g.fillText(f.smooth > hi ? '↑' : '↓', X(f.t), y + (f.smooth > hi ? 16 : -16)); } }
+        if (phase === 'sing' && f.voiced) { const y = clamp(Y(f.smooth - oct), 6, H - 6); g.beginPath(); g.arc(X(f.t), y, 6, 0, 7); g.fillStyle = '#5ed3ee'; g.fill(); if (f.smooth - oct > hi || f.smooth - oct < lo) { g.fillStyle = '#fbf3ea'; g.textAlign = 'center'; g.fillText(f.smooth - oct > hi ? '↑' : '↓', X(f.t), y + (f.smooth - oct > hi ? 16 : -16)); } }
       }
     });
     return html`<canvas ref=${ref} role="img" aria-label="Expected melody and your sung pitch"></canvas>`;
@@ -1652,9 +1804,9 @@ globalThis.VJ = globalThis.VJ || {};
     useFrame(() => {
       const f = mic.live; if (!n.current) return;
       if (!f.voiced) { n.current.style.opacity = 0; if (t.current.textContent !== '–') t.current.textContent = '–'; return; }
-      const g = target && target(), d = (f.smooth - (g ?? Math.round(f.smooth))) * 100;
+      const g = target && target(), d = VJ.foldOctave(f.center - (g ?? Math.round(f.center))) * 100;
       n.current.style.opacity = 1; n.current.style.left = 50 + clamp(d, -100, 100) / 2 + '%';
-      t.current.textContent = noteName(f.smooth);
+      t.current.textContent = noteName(f.center);
     });
     return html`<${React.Fragment}><div><label>Flat · in tune · sharp</label><div className="cents"><b></b><i ref=${n}></i></div></div><div className="heard" ref=${t} aria-hidden="true">–</div><//>`;
   };
@@ -1731,7 +1883,7 @@ globalThis.VJ = globalThis.VJ || {};
     const ms = M ? M.notes.map(n => n.midi) : [], hideKeys = S.hidden && !['demo', 'review', 'comfort'].includes(ph);
     const left = runner.plan.minutes * 60 - runner.seconds;
     return html`<div className="session" role="dialog" aria-label="Training session">
-      <div className="shead"><div><h2>${b.role === 'rest' ? 'Rest' : b.ex.name}</h2><span className="dim small">${{ warmup: 'Warmup', main: VJ.MODES.find(m => m.id === runner.plan.mode)?.name || 'Exercise', cooldown: 'Cooldown', rest: 'Breathe normally' }[b.role]}${runner.streak > 1 ? ` · ${runner.streak} in a row` : ''}</span></div>
+      <div className="shead"><div><h2>${b.role === 'rest' ? 'Rest' : b.ex.name}</h2><span className="dim small">${{ warmup: 'Warmup', main: `Builds ${VJ.GOALS[b.ex?.cat]}`, cooldown: 'Cooldown', rest: 'Breathe normally' }[b.role]}${runner.streak > 1 ? ` · ${runner.streak} in a row` : ''}</span></div>
         <span className="num" title="Time left">${left > 0 ? clock(left) : 'Wrapping up'}</span><button onClick=${() => runner.end()}>End</button></div>
       <div className="steps" role="img" aria-label=${`Exercise ${runner.bi + 1} of ${runner.blocks.length}`}>${runner.blocks.map((x, i) => html`<i key=${i} className=${x.role === 'rest' ? 'rest' : ''}><b style=${{ width: i < runner.bi ? '100%' : i === runner.bi ? clamp((x.used || 0) / x.budget, 0, 1) * 100 + '%' : 0 }}></b></i>`)}</div>
       <div className="syl">
@@ -1815,11 +1967,69 @@ globalThis.VJ = globalThis.VJ || {};
 }
 </script>
 <script>
+// ===== js/ui-ear.js =====
+// Ear training screen.
+{
+  const { useState, useEffect, useRef } = React;
+  const { html, store, audio, mic, useStore, Piano, Level, Cents } = VJ.ui;
+  const ROUND = 10;
+
+  VJ.ui.Ear = ({ onError }) => {
+    const D = useStore(), [g, setG] = useState(null), live = useRef(null), timer = useRef(0), gone = useRef(false), t0 = useRef(0), cur = useRef([]);
+    const up = p => { live.current = p ? { ...live.current, ...p } : null; setG(live.current); };
+    const range = D.range, kind = g && VJ.EAR.find(k => k.id === g.kind);
+    const sound = events => { audio.stopAll(); const t = audio.now + 0.08; t0.current = t; cur.current = events; events.forEach(e => audio.play(e.m, { when: t + e.at, dur: e.dur, cents: e.cents, vel: 0.65 })); };
+    const finish = () => {
+      const s = live.current; clearTimeout(timer.current); mic.stop(); audio.ctx && audio.stopAll();
+      if (!s || s.over) return;
+      if (s.total) up({ over: true, phase: 'over', xp: store.recordEar(s.kind, s.right, s.total, s.st, (Date.now() - s.began) / 1000) }); else up(null);
+    };
+    const listen = () => { const s = live.current; clearTimeout(timer.current); if (!s || s.over) return; up({ phase: s.q.target ? 'wait' : 'answer', prog: 0 }); if (s.q.target) timer.current = setTimeout(() => { if (live.current?.phase !== 'wait') return; up({ phase: 'listen', held: new VJ.HeldNote(), from: audio.now }); }, (s.q.len + 0.25) * 1000); };
+    const ask = () => { const s = live.current; if (s.total >= ROUND) return finish(); const q = VJ.earQuestion(s.kind, s.st.level, store.data.range); up({ q, res: null, move: 0 }); sound(q.events); listen(); };
+    const replay = () => { sound(live.current.q.events); if (!live.current.res) listen(); };
+    const mark = res => {
+      const s = live.current; if (s.res) return; const st = { ...s.st }, move = VJ.earStep(st, res.right, VJ.earMax(s.kind));
+      up({ res, st, move, phase: 'told', total: s.total + 1, right: s.right + (res.right ? 1 : 0) });
+      if (s.q.target) timer.current = setTimeout(() => { if (live.current?.phase === 'told') sound(s.q.full || s.q.events); }, 500);
+    };
+    const begin = async k => {
+      try {
+        await audio.unlock(); if (k.sing) { await mic.start(); mic.setMinConfidence(0.72); } if (gone.current) return mic.stop();
+        const o = D.ear[k.id]; up({ kind: k.id, st: { level: o?.level || 1, run: 0 }, right: 0, total: 0, began: Date.now(), over: false }); scrollTo(0, 0); ask();
+      } catch (e) { onError(e); }
+    };
+    useEffect(() => {
+      const off = mic.on(e => {
+        const s = live.current; if (!s) return; if (e.lost) { finish(); return; }
+        if (!e.frame || s.phase !== 'listen' || e.frame.t < s.from) return;
+        const n = s.held.push(e.frame); if (n !== null) mark(VJ.earJudge(s.q, n)); else if (Math.abs(s.held.progress - s.prog) > 0.08) up({ prog: s.held.progress });
+      });
+      return () => { gone.current = true; off(); finish(); };
+    }, []);
+    const now = () => { const t = audio.now - t0.current; const e = [...cur.current].reverse().find(e => t >= e.at && t < e.at + e.dur); return e ? e.m : null; };
+
+    if (!g) return html`<div className="stack" style=${{ gap: 18 }}><h1>Ear training</h1><p className="dim">Ten questions a round. Three right in a row makes it harder, two misses make it easier.</p>
+      <div className="grid">${VJ.EAR.map(k => { const s = D.ear[k.id]; return html`<div className="card" key=${k.id}><div><div className="row between"><h3>${k.name}</h3><span className="dim small">Level ${s?.level || 1} of ${VJ.earMax(k.id)}</span></div><p>${k.desc}</p><p className="dim small">Builds: ${k.trains.toLowerCase()}${k.sing ? '. Uses the microphone' : ''}.</p></div>
+        <div className="row between"><span className="dim small">${s ? `${Math.round(100 * s.right / s.total)}% right of ${s.total}` : 'Not tried yet'}</span><button className="primary" onClick=${() => begin(k)}>Start</button></div></div>`; })}</div></div>`;
+    if (g.over) return html`<div className="stack" style=${{ gap: 18 }}><h1>${g.right} of ${g.total} right</h1><div className="panel stack"><p>${kind.name}: you finished on level ${g.st.level} of ${VJ.earMax(g.kind)}.</p><p className="dim">+${g.xp} XP</p><div className="row"><button className="primary big" onClick=${() => begin(kind)}>Another round</button><button className="big" onClick=${() => up(null)}>All ear exercises</button></div></div></div>`;
+    const q = g.q, r = g.res;
+    return html`<div className="stack" style=${{ gap: 16 }}><div className="row between"><span className="dim">${kind.name} · Level ${g.st.level} · ${Math.min(g.total + (r ? 0 : 1), ROUND)} of ${ROUND}</span><button onClick=${finish}>End</button></div>
+      <div className="bar"><i style=${{ width: g.total / ROUND * 100 + '%' }}></i></div>
+      <div className="panel stack ear"><h2>${q.prompt}</h2>
+        ${q.options && html`<div className="choices">${q.options.map(o => html`<button key=${o.id} className=${r ? (o.id === q.answer ? 'yes' : o.id === r.pick ? 'nope' : '') : ''} onClick=${() => r ? q.as && sound(q.as(o.id)) : mark({ right: o.id === q.answer, pick: o.id })}>${o.label}</button>`)}</div>`}
+        ${q.target && !r && html`<div className="stack"><p aria-live="polite" style=${{ fontSize: 20 }}>${g.phase === 'listen' ? 'Now sing and hold it' : 'Listen…'}</p><div className="bar"><i style=${{ width: (g.prog || 0) * 100 + '%', background: 'var(--voice)' }}></i></div><div className="meters"><div><label>Microphone</label><${Level} /></div><${Cents} /></div></div>`}
+        ${r && html`<div aria-live="polite"><p style=${{ fontSize: 20, color: r.right ? 'var(--good)' : 'var(--bad)' }}>${r.skipped ? 'Skipped.' : r.right ? 'Right.' : 'Not this time.'}${r.sung ? ` You sang ${VJ.noteName(r.sung)}, ${r.cents === 0 ? 'exactly in tune' : Math.abs(r.cents) < 100 ? `${Math.abs(r.cents)} cents ${r.cents > 0 ? 'sharp' : 'flat'}` : `${Math.round(Math.abs(r.cents) / 10) / 10} semitones too ${r.cents > 0 ? 'high' : 'low'}`}.` : ''}</p><p>${q.explain}${g.move ? g.move > 0 ? ' Level up.' : ' One level easier.' : ''}</p>${q.as && html`<p className="dim small">Tap any answer to hear how it sounds.</p>`}</div>`}
+        <div className="row"><button onClick=${replay}>Hear it again</button>${r ? html`<button className="primary" onClick=${ask}>${g.total >= ROUND ? 'See result' : 'Next'}</button>` : q.target && html`<button className="quiet" onClick=${() => mark({ right: false, skipped: true })}>Show me</button>`}</div></div>
+      <${Piano} listen=${!!r || !q.target ? false : true} focus=${r ? [Math.min(...q.events.map(e => e.m), q.target || 99), Math.max(...q.events.map(e => e.m), q.target || 0)] : null} targets=${r ? [...new Set((q.target ? [q.target] : q.events.slice(q.kind === 'degree' ? -1 : 0).map(e => e.m)))] : []} playing=${() => live.current?.res ? now() : null} /></div>`;
+  };
+}
+</script>
+<script>
 // ===== js/ui-app.js =====
 // App shell and views: home, exercises, piano, builder, progress, settings.
 {
   const { useState, useEffect, useRef, useMemo } = React;
-  const { html, store, audio, mic, useStore, useFrame, Piano, Level, Cents, Shape, Medal, Chart, preview, comfortableRoot, mins, Session, Report, Calibrate } = VJ.ui;
+  const { html, store, audio, mic, useStore, useFrame, Piano, Level, Cents, Shape, Medal, Chart, preview, comfortableRoot, mins, Session, Report, Calibrate, Ear } = VJ.ui;
   const { noteName, showSyl, clamp } = VJ;
 
   const Seg = ({ value, options, onChange, label }) => html`<div className="seg" role="group" aria-label=${label}>${options.map(([v, t]) => html`<button key=${v} aria-pressed=${v === value} onClick=${() => onChange(v)}>${t}</button>`)}</div>`;
@@ -1861,7 +2071,7 @@ globalThis.VJ = globalThis.VJ || {};
     const list = all.filter(e => (cat === 'all' || e.cat === cat) && e.name.toLowerCase().includes(q.toLowerCase()));
     return html`<div className="stack"><div className="row between"><h1>Exercises</h1><input id="x-search" type="text" aria-label="Search exercises" placeholder="Search" value=${q} onChange=${e => setQ(e.target.value)} style=${{ maxWidth: 240 }} /></div>
       <div className="chips">${cats.map(c => html`<button key=${c} aria-pressed=${c === cat} onClick=${() => setCat(c)}>${c === 'all' ? `All ${all.length}` : VJ.CATEGORIES[c]}</button>`)}</div>
-      <div className="grid">${list.map(e => { const fits = !r || VJ.fits(e, r), st = D.ex[e.id]; return html`<div className="card" key=${e.id}><div><div className="row between"><h3>${e.name}</h3><span className="dim small">${st ? `Best ${st.best}` : VJ.LEVELS[e.level]}</span></div><p className="dim small">${e.syl.map(showSyl).join(' ')} · ${e.span} semitone${e.span === 1 ? '' : 's'} · ${e.art}</p></div><${Shape} ex=${e} /><p className="small">${fits ? e.tip : `Needs ${e.span} semitones. Your saved range has ${r.high - r.low}.`}</p>
+      <div className="grid">${list.map(e => { const fits = !r || VJ.fits(e, r), st = D.ex[e.id]; return html`<div className="card" key=${e.id}><div><div className="row between"><h3>${e.name}</h3><span className="dim small">${st ? `Best ${st.best}` : VJ.LEVELS[e.level]}</span></div><p className="dim small">${e.syl.map(showSyl).join(' ')} · ${e.span} semitone${e.span === 1 ? '' : 's'} · ${e.art}</p><p className="small">Builds ${VJ.GOALS[e.cat]}</p></div><${Shape} ex=${e} /><p className="small">${fits ? e.tip : `Needs ${e.span} semitones. Your saved range has ${r.high - r.low}.`}</p>
         <div className="row"><button onClick=${() => preview.play(e, comfortableRoot(e))}>Hear it</button>${e.cat === 'custom' && html`<button onClick=${() => edit(e)}>Edit</button>`}<button className="primary" disabled=${!fits || !r} onClick=${() => start({ exercise: e, minutes: 5 })}>Practice</button></div></div>`; })}</div>
       ${!list.length && html`<p className="dim">Nothing matches that search.</p>`}</div>`;
   };
@@ -1869,7 +2079,7 @@ globalThis.VJ = globalThis.VJ || {};
   const FreePiano = ({ onError }) => {
     const D = useStore(), s = D.settings, [on, setOn] = useState(false), [ex, setEx] = useState('five-major'), [root, setRoot] = useState(60), [bpm, setBpm] = useState(100), nt = useRef(null), ct = useRef(null), alive = useRef(true);
     useEffect(() => { const off = mic.on(e => { if (e.lost || e.stopped) setOn(false); }); return () => { alive.current = false; off(); mic.stop(); audio.ctx && audio.stopAll(); }; }, []);
-    const toggle = async () => { if (on) return mic.stop(); try { await mic.start(); if (!alive.current) return mic.stop(); mic.setMinConfidence(0.8); setOn(true); } catch (e) { onError(e); } };
+    const toggle = async () => { if (on) return mic.stop(); try { await mic.start(); if (!alive.current) return mic.stop(); mic.setMinConfidence(0.72); setOn(true); } catch (e) { onError(e); } };
     useFrame(() => { if (!nt.current) return; const f = mic.live; if (f.voiced) { nt.current.textContent = noteName(f.smooth); const c = VJ.centsOff(f.smooth); ct.current.textContent = `${c > 0 ? '+' : ''}${c} cents · ${VJ.midiToFreq(f.smooth).toFixed(1)} Hz · ${Math.round(f.confidence * 100)}% confidence`; } else if (nt.current.textContent !== '–') { nt.current.textContent = '–'; ct.current.textContent = 'Sing or play a note'; } });
     // Computer keyboard: A row = white keys, row above = black keys.
     useEffect(() => { const K = 'awsedftgyhujkolp', held = {}; const dn = async e => { if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; const i = K.indexOf(e.key.toLowerCase()); if (i < 0 || e.key.length > 1 || held[i]) return; held[i] = () => {}; await audio.unlock(); if (held[i]) held[i] = audio.play(60 + i); }, up = e => { const i = K.indexOf(e.key.toLowerCase()); if (i >= 0 && held[i]) { held[i](); delete held[i]; } }; addEventListener('keydown', dn); addEventListener('keyup', up); return () => { removeEventListener('keydown', dn); removeEventListener('keyup', up); Object.values(held).forEach(f => f()); }; }, []);
@@ -1933,14 +2143,14 @@ globalThis.VJ = globalThis.VJ || {};
         ${s.sylMode === 'manual' && html`<label className="field">Sing everything on<select id="s-syl" value=${s.syl} onChange=${e => set({ syl: e.target.value })}>${Object.keys(VJ.SYLLABLES).filter(x => x !== 'BRR').map(x => html`<option key=${x} value=${x}>${x === 'HUM' ? 'Humming' : x}</option>`)}</select></label>`}
         <${Slider} id="s-tempo" label="Tempo" value=${s.tempo} show=${Math.round(s.tempo * 100) + '%'} min=${0.5} max=${1.5} step=${0.05} onChange=${v => set({ tempo: v })} /></div>
       <div className="panel stack"><h2>Sound</h2><${Slider} id="s-vol" label="Piano volume" value=${s.volume} show=${Math.round(s.volume * 100) + '%'} min=${0} max=${1} step=${0.05} onChange=${v => set({ volume: v })} />
-        <label className="check"><input id="s-speech" type="checkbox" checked=${s.speech} onChange=${e => set({ speech: e.target.checked })} />Spoken instructions${!VJ.speech.supported ? ' (not supported here)' : ''}</label><label className="check"><input id="s-met" type="checkbox" checked=${s.metronome} onChange=${e => set({ metronome: e.target.checked })} />Soft click while singing</label></div>
+        <label className="check"><input id="s-speech" type="checkbox" checked=${s.speech} onChange=${e => set({ speech: e.target.checked })} />Spoken instructions${!VJ.speech.supported ? ' (not supported here)' : ''}</label><label className="check"><input id="s-met" type="checkbox" checked=${s.metronome} onChange=${e => set({ metronome: e.target.checked })} />Steady click with the piano and while singing</label></div>
       <div className="panel stack"><h2>Microphone</h2><${Slider} id="s-mic" label="Sensitivity" value=${s.sensitivity} show=${Math.round(s.sensitivity * 100) + '%'} min=${0} max=${1} step=${0.05} onChange=${v => set({ sensitivity: v })} /><${Slider} id="s-lat" label="Extra delay correction" value=${s.latency} show=${s.latency + ' ms'} min=${-100} max=${300} step=${10} onChange=${v => set({ latency: v })} /><p className="dim small">Raise this if you always score late, for example with Bluetooth headphones. Audio is analysed on this device and never recorded or sent.</p></div>
       <div className="panel stack"><h2>Your data</h2><p className="dim">${store.persistent ? 'Progress is saved in this browser only.' : 'This browser is blocking storage, so progress lasts until you close the page. Copy a backup to keep it.'}</p><div className="row"><button onClick=${copy}>Copy backup</button><button disabled=${!txt.trim()} onClick=${() => { try { store.importText(txt); setTxt(''); setMsg('Backup restored.'); } catch (e) { setMsg(e instanceof SyntaxError ? 'That text is not a complete backup.' : e.message); } }}>Restore</button>${sure ? html`<button onClick=${() => { store.reset(); setSure(false); setMsg('Everything was erased.'); }}>Erase everything now</button>` : html`<button className="quiet" onClick=${() => setSure(true)}>Erase…</button>`}</div><textarea id="s-backup" aria-label="Backup text" rows="2" placeholder="Paste a backup here to restore it" value=${txt} onChange=${e => setTxt(e.target.value)}></textarea><p aria-live="polite">${msg}</p></div>
       ${standalone && html`<div className="panel stack"><h2>Standalone version</h2><p className="dim">One HTML file with everything inside. Serve it over HTTPS or localhost to use the microphone where this page cannot.</p><div className="row"><button onClick=${standalone}>Download the app</button></div></div>`}
     </div></div>`;
   };
 
-  const VIEWS = [['train', 'Train'], ['exercises', 'Exercises'], ['piano', 'Piano'], ['builder', 'Builder'], ['progress', 'Progress']];
+  const VIEWS = [['train', 'Train'], ['exercises', 'Exercises'], ['ear', 'Ear'], ['piano', 'Piano'], ['builder', 'Builder'], ['progress', 'Progress']];
   const viewOf = () => { const h = location.hash.slice(1); return h === 'setup' || VIEWS.some(v => v[0] === h) ? h : 'train'; };
   const App = () => {
     const D = useStore(), [view, setView] = useState(viewOf), [runner, setRunner] = useState(null), [report, setReport] = useState(null), [cal, setCal] = useState(false), [err, setErr] = useState(null), [dl, setDl] = useState(null), [busy, setBusy] = useState(false);
@@ -1964,7 +2174,7 @@ globalThis.VJ = globalThis.VJ || {};
     };
     const start = opt => { if (!opt) return go('train'); if (!store.data.range) return go('train'); if (!busy) launch(opt, true); };
     const micErr = e => { setCal(false); setErr({ ...VJ.micProblem(e) }); }, calibrate = () => setCal(true);
-    const V = { train: html`<${Home} ...${{ go, start }} />`, exercises: html`<${Exercises} start=${start} edit=${e => { setDraft(e); go('builder'); }} />`, piano: html`<${FreePiano} onError=${micErr} />`, builder: html`<${Builder} ...${{ draft, setDraft, start, go }} />`, progress: html`<${Progress} start=${start} />`, setup: html`<${Settings} calibrate=${calibrate} standalone=${dl} />` };
+    const V = { train: html`<${Home} ...${{ go, start }} />`, exercises: html`<${Exercises} start=${start} edit=${e => { setDraft(e); go('builder'); }} />`, ear: html`<${Ear} onError=${micErr} />`, piano: html`<${FreePiano} onError=${micErr} />`, builder: html`<${Builder} ...${{ draft, setDraft, start, go }} />`, progress: html`<${Progress} start=${start} />`, setup: html`<${Settings} calibrate=${calibrate} standalone=${dl} />` };
     return html`<div className="app">
       <header className="top"><button className="brand" onClick=${() => go('train')}>Vocal Journey</button><nav className="nav" aria-label="Main">${VIEWS.map(([k, t]) => html`<button key=${k} aria-current=${view === k && !report ? 'page' : undefined} onClick=${() => go(k)}>${t}</button>`)}</nav><button className="quiet" onClick=${() => go('setup')}>Settings</button><claude-share></claude-share></header>
       <main>${report ? html`<${Report} r=${report} onClose=${() => go('train')} onAgain=${() => start({ ...last.current, plan: null })} onStart=${start} />` : V[view]}</main>

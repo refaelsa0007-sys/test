@@ -66,14 +66,14 @@
     buffer(m) { let b = this.cache.get(m); if (!b) this.cache.set(m, b = renderNote(this.ctx, m)); return b; }
 
     // Schedule a note. dur undefined = hold until the returned stop() is called.
-    play(midi, { when = 0, dur, vel = 0.7 } = {}) {
+    play(midi, { when = 0, dur, vel = 0.7, cents = 0 } = {}) {
       const c = this.ctx; if (!c) return () => {};
       const t = Math.max(when, c.currentTime + 0.004), src = c.createBufferSource(), g = c.createGain(), lp = c.createBiquadFilter();
-      src.buffer = this.buffer(midi);
+      src.buffer = this.buffer(midi); src.playbackRate.value = 2 ** (cents / 1200);
       lp.type = 'lowpass'; lp.frequency.value = 1400 + 7500 * vel; // softer touch, darker tone
       g.gain.setValueAtTime(0.55 * vel, t);
       src.connect(lp); lp.connect(g); g.connect(this.master); src.start(t);
-      const v = { stop: at => { const e = Math.max(at ?? c.currentTime, t); g.gain.cancelScheduledValues(e); g.gain.setValueAtTime(0.55 * vel, e); g.gain.setTargetAtTime(0, e, 0.07); try { src.stop(e + 0.5); } catch { /* already stopped */ } } };
+      const v = { stop: at => { if (at === undefined && c.currentTime < t) { try { src.stop(); } catch { /* ended */ } return; } const e = Math.max(at ?? c.currentTime, t); g.gain.cancelScheduledValues(e); g.gain.setValueAtTime(0.55 * vel, e); g.gain.setTargetAtTime(0, e, 0.07); try { src.stop(e + 0.5); } catch { /* already stopped */ } } };
       src.onended = () => this.voices.delete(v);
       this.voices.add(v);
       if (dur !== undefined) { g.gain.setTargetAtTime(0, t + dur, 0.07); src.stop(t + dur + 0.6); }

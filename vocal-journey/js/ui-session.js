@@ -28,7 +28,7 @@
     const ms = M ? M.notes.map(n => n.midi) : [], hideKeys = S.hidden && !['demo', 'review', 'comfort'].includes(ph);
     const left = runner.plan.minutes * 60 - runner.seconds;
     return html`<div className="session" role="dialog" aria-label="Training session">
-      <div className="shead"><div><h2>${b.role === 'rest' ? 'Rest' : b.ex.name}</h2><span className="dim small">${{ warmup: 'Warmup', main: VJ.MODES.find(m => m.id === runner.plan.mode)?.name || 'Exercise', cooldown: 'Cooldown', rest: 'Breathe normally' }[b.role]}${runner.streak > 1 ? ` · ${runner.streak} in a row` : ''}</span></div>
+      <div className="shead"><div><h2>${b.role === 'rest' ? 'Rest' : b.ex.name}</h2><span className="dim small">${{ warmup: 'Warmup', main: `Builds ${VJ.GOALS[b.ex?.cat]}`, cooldown: 'Cooldown', rest: 'Breathe normally' }[b.role]}${runner.streak > 1 ? ` · ${runner.streak} in a row` : ''}</span></div>
         <span className="num" title="Time left">${left > 0 ? clock(left) : 'Wrapping up'}</span><button onClick=${() => runner.end()}>End</button></div>
       <div className="steps" role="img" aria-label=${`Exercise ${runner.bi + 1} of ${runner.blocks.length}`}>${runner.blocks.map((x, i) => html`<i key=${i} className=${x.role === 'rest' ? 'rest' : ''}><b style=${{ width: i < runner.bi ? '100%' : i === runner.bi ? clamp((x.used || 0) / x.budget, 0, 1) * 100 + '%' : 0 }}></b></i>`)}</div>
       <div className="syl">

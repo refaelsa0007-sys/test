@@ -40,6 +40,16 @@
       }
       if (tau < 0) tau = bestTau;
       if (tau < tauMin || tau >= tauMax) return { freq: 0, confidence: 0 };
+      // Sub-octave guard: breath noise or uneven vocal-fold pulses can make two or
+      // three periods match slightly better than one. If a shorter lag is nearly as
+      // good, that shorter lag is the pitch.
+      let alt = 1;
+      for (const k of [3, 2]) {
+        const c = Math.round(tau / k); if (c - 1 <= tauMin) continue;
+        let q = c; for (let t = c - 1; t <= c + 1; t++) if (d[t] < d[q]) q = t;
+        if (k === 2) alt = d[q];
+        if (d[q] < 0.32 && d[q] < best + 0.14) { tau = q; alt = d[q]; break; } // confidence stays that of the full match
+      }
       // Refine at full rate.
       const w = W * dec, lo = Math.max(2, tau * dec - dec - 1), hi = tau * dec + dec + 1;
       const v = [];
@@ -55,7 +65,7 @@
         const a = v[mi - 1], b = v[mi], c = v[mi + 1], den = a - 2 * b + c;
         if (den > 0) lag += (a - c) / (2 * den);
       }
-      return { freq: this.sr / lag, confidence: clamp(1 - best, 0, 1) };
+      return { freq: this.sr / lag, confidence: clamp(1 - best, 0, 1), alt };
     }
   };
 
@@ -67,10 +77,10 @@
       this.ring = new Float32Array(this.yin.size);
       this.floor = -62;        // running noise-floor estimate, dBFS
       this.sensitivity = 0.5;  // 0..1, user setting
-      this.minConfidence = 0.8;
+      this.minConfidence = 0.72;
       this.reset();
     }
-    reset() { this.open = false; this.raw = []; this.smooth = null; this.lost = 0; }
+    reset() { this.open = false; this.raw = []; this.smooth = null; this.lost = 0; this.cycle = []; }
     get gate() {
       const margin = 14 - 10 * this.sensitivity, base = -44 - 16 * this.sensitivity;
       return clamp(this.floor + margin, base, -28);
@@ -87,16 +97,18 @@
 
       const gate = this.gate;
       this.open = this.open ? db > gate - 4 : db > gate;   // hysteresis
-      let voiced = false, midi = null, freq = 0, confidence = 0;
+      let voiced = false, midi = null, freq = 0, confidence = 0, alt = 1, center = null;
       if (this.open) {
-        ({ freq, confidence } = this.yin.detect(r));
+        ({ freq, confidence, alt = 1 } = this.yin.detect(r));
         if (freq > 0 && confidence >= this.minConfidence) {
           voiced = true;
           midi = VJ.freqToMidi(freq);
+          // Do not fall an octave mid-note while the upper octave still fits.
+          if (alt < 0.45 && this.raw.length && Math.abs(midi + 12 - median(this.raw)) < 1) { midi += 12; freq *= 2; }
         }
       }
       // Learn the noise floor only from frames that are not a voice.
-      if (!voiced) this.floor += (db - this.floor) * (db < this.floor ? 0.2 : 0.008);
+      if (!voiced && confidence < 0.5) this.floor += (db - this.floor) * (db < this.floor ? 0.2 : 0.008);
       this.floor = clamp(this.floor, -90, -40);
 
       if (voiced) {
@@ -106,11 +118,16 @@
         const m = median(this.raw);            // removes one-frame octave blips
         this.smooth = this.smooth === null || Math.abs(m - this.smooth) > 0.8
           ? m : this.smooth + (m - this.smooth) * 0.45;
-      } else if (++this.lost > 4) { this.raw = []; this.smooth = null; }
+        // Centre of the last vibrato cycle (about 0.2 s), restarted on a new note.
+        this.cycle.push({ t, m });
+        while (t - this.cycle[0].t > 0.2) this.cycle.shift();
+        if (this.cycle.length > 4 && this.cycle.slice(-4).every(x => Math.abs(x.m - this.cycle[0].m) > 1.6)) this.cycle = this.cycle.slice(-4);
+        center = VJ.mean(this.cycle.map(x => x.m));
+      } else if (++this.lost > 4) { this.cycle = []; this.raw = []; this.smooth = null; }
 
       return {
         t: t - this.ring.length / this.sr / 2,   // centre of the analysis window
-        db, gate, voiced, confidence, freq,
+        db, gate, voiced, confidence, freq, alt, center,
         midi: voiced ? median(this.raw) : null,
         smooth: voiced ? this.smooth : null,
       };

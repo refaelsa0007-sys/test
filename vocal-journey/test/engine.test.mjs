@@ -62,9 +62,40 @@ test('flat singing loses pitch points and reports the direction', () => {
   const r = perform(ex('five-major'), 60, n => ({ ...n, midi: n.midi - 0.6 }));
   assert.ok(!r.ok); assert.ok(Math.abs(r.avgCents + 60) < 8, 'avg ' + r.avgCents);
 });
-test('octave errors are detected, not scored as correct', () => {
-  const r = perform(ex('five-major'), 64, n => ({ ...n, midi: n.midi - 12 }));
-  assert.equal(r.octaveShift, -1); assert.ok(!r.ok);
+test('a phrase sung in another octave passes and is reported; one stray octave note is not', () => {
+  for (const k of [-1, 1]) { const r = perform(ex('five-major'), 60, n => ({ ...n, midi: n.midi + 12 * k })); assert.equal(r.octaveShift, k); assert.ok(r.ok && r.pitch > 90); assert.equal(r.notes[0].midi, 60); }
+  const r = perform(ex('five-major'), 60, n => n.i === 4 ? { ...n, midi: n.midi - 12 } : n);
+  assert.equal(r.octaveShift, 0); assert.equal(r.notes[4].octave, -1); assert.ok(!r.notes[4].matched);
+});
+// Rough voice: every second glottal pulse is weaker, plus breath noise. Naive YIN drops an octave here.
+function rough(midi, sec, { alt = 0.2, breath = 0.03, vib = 0, rate = 5.5, sr = 48000 } = {}) {
+  const x = new Float32Array(sec * sr); let ph = 0, pulse = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    ph += VJ.midiToFreq(midi + vib * Math.sin(2 * Math.PI * rate * i / sr)) / sr;
+    let e = 0; if (ph >= 1) { ph -= 1; pulse++; e = pulse % 2 ? 1 : 1 - alt; }
+    e += (Math.random() * 2 - 1) * breath;
+    const y = e + 1.86 * y1 - 0.88 * y2; y2 = y1; y1 = y; x[i] = y * 0.03;
+  }
+  return x;
+}
+test('a rough or breathy voice is not reported an octave low', () => {
+  for (let m = 43; m <= 76; m += 3) for (const alt of [0, 0.15, 0.3]) {
+    const f = track(rough(m, 1.2, { alt })).slice(20).filter(f => f.voiced), low = f.filter(f => f.midi < m - 6).length;
+    assert.ok(f.length > 50 && low / f.length < 0.03, `${VJ.noteName(m)} alt=${alt}: ${low}/${f.length} low`);
+  }
+});
+test('vibrato of any normal width and speed keeps full marks', () => {
+  for (const vib of [0.3, 0.6, 1]) for (const rate of [4.5, 5.5, 7]) {
+    const mel = VJ.realize(ex('long-steps'), 57, 76), segs = mel.notes.map(n => ({ midi: n.midi, t0: PRE + n.start, t1: PRE + n.start + n.dur * 0.97 }));
+    const sr = 48000, x = sing(segs, mel.total + 1.3); let ph = 0;
+    for (let i = 0; i < x.length; i++) { const t = i / sr, s = segs.find(s => t >= s.t0 && t < s.t1); x[i] = 0; if (!s) continue; ph += 2 * Math.PI * VJ.midiToFreq(s.midi + vib * Math.sin(2 * Math.PI * rate * t)) / sr; for (let h = 1; h < 7; h++) x[i] += 0.15 * Math.sin(h * ph) / h * Math.min(1, (t - s.t0) / 0.02, (s.t1 - t) / 0.02); }
+    const r = VJ.evaluate(track(x, sr, PRE), mel);
+    assert.ok(r.ok && r.pitch > 92 && r.stability > 85 && r.vibrato === 3, `±${vib} at ${rate} Hz: ${JSON.stringify({ p: r.pitch, s: r.stability, v: r.vibrato, n: r.notes.map(n => [n.cents, n.wander, n.vibrato]) })}`);
+  }
+});
+test('slow wobble and drift are still marked as unsteady', () => {
+  const r = perform(ex('long-tone'), 60, n => n), w = VJ.evaluate(track(rough(60, 6, { vib: 0.6, rate: 1.2 }), 48000, 0), VJ.realize(ex('long-tone'), 60, 72));
+  assert.ok(r.stability > 95 && w.stability < 70, `${w.stability}`); assert.equal(w.vibrato, 0);
 });
 test('a wrong note is located', () => {
   const r = perform(ex('arp-major'), 60, n => n.i === 2 ? { ...n, midi: n.midi - 2 } : n);
@@ -82,4 +113,13 @@ test('uneven rhythm scores below a steady late start', () => {
 });
 test('generated melodies are singable and the asked length', () => {
   for (let n = 3; n < 10; n++) for (let k = 0; k < 50; k++) { const m = VJ.generateMelody(n); assert.equal(m.steps.length, n); assert.ok(m.min >= 0 && m.max <= 12); }
+});
+test('every pattern ends on the beat', () => {
+  for (const e of VJ.LIBRARY) { const t = e.steps.slice(0, -1).reduce((s, x) => s + x.beats, 0); assert.equal(t % 1, 0, e.id); }
+});
+test('a very rough voice still matches the note it sings, not the octave below', () => {
+  for (const m of [49, 55, 61, 67]) for (const breath of [0.01, 0.03]) {
+    const mel = VJ.realize(ex('long-tone'), m, 120), r = VJ.evaluate(track(rough(m, 3, { alt: 0.45, breath }), 48000, 0), mel);
+    assert.equal(r.octaveShift, 0, VJ.noteName(m)); assert.ok(r.notes[0].matched);
+  }
 });
