@@ -12,11 +12,35 @@
     unsupported: ['This browser can’t open a microphone', 'Pitch Master needs a current version of Chrome, Edge, Firefox or Safari.'],
     insecure: ['The page isn’t secure', 'Browsers only allow the microphone over HTTPS or on localhost. Open the game from one of those.'],
     denied: ['Microphone access is blocked', 'Allow the microphone for this site in your browser’s address bar or system settings, then try again.'],
+    viewer: ['This view of Claude can’t share the microphone', 'No permission can fix it here: the Claude mobile apps and some desktop windows keep the microphone to themselves. Open this page’s link at claude.ai in Chrome, Edge or Safari instead.'],
+    artifact: ['The microphone is turned off for this artifact', 'An earlier “don’t allow” is remembered. Open the artifact’s Permissions menu in Claude, allow the microphone, then reload the page.'],
+    asking: ['Claude is connecting the microphone', 'If you just chose Allow, the page reloads by itself. Then press Start again. If nothing reloads, reload the page yourself.'],
+    site: ['Your browser is blocking the microphone', 'Allowing it once in the page isn’t enough if the browser has blocked the site. Click the icon beside the address bar, open the site’s permissions, set Microphone to Allow, and reload.'],
+    system: ['Your computer or phone is blocking the microphone', 'The site is allowed, but the system isn’t letting the browser use the microphone. Turn it on for your browser in the system’s Privacy settings, under Microphone, then restart the browser.'],
     missing: ['No microphone found', 'Plug in or switch on a microphone, then try again.'],
     busy: ['The microphone is in use', 'Another app may be holding it. Close that app, then try again.'],
     lost: ['The microphone was disconnected', 'Reconnect it, then try again.'],
     failed: ['The microphone didn’t start', 'Try again. If it keeps failing, reload the page.'],
   };
+  // Claude's own record of this artifact's permission, fetched early because it can be slow to answer
+  let claudePerms = null;
+  if (root.claude && root.claude.use) root.claude.use('permissions').then((p) => { claudePerms = p; }, () => {});
+
+  /** "Not allowed" has five different causes with five different fixes. Find out which. */
+  async function whyDenied(e) {
+    const facts = { message: e.message, framed: root.self !== root.top, policy: null, browser: null, claude: null };
+    try { const p = document.permissionsPolicy || document.featurePolicy; if (p) facts.policy = p.allowsFeature('microphone'); } catch (x) { /* not supported */ }
+    try { facts.browser = (await navigator.permissions.query({ name: 'microphone' })).state; } catch (x) { /* not supported */ }
+    try { if (claudePerms) facts.claude = await Promise.race([claudePerms.state('microphone'), new Promise((r) => setTimeout(r, 1000, null))]); } catch (x) { /* not available */ }
+    let code = 'denied';
+    if (/system/i.test(e.message)) code = 'system';
+    else if (facts.claude === 'unavailable') code = 'viewer';
+    else if (facts.claude === 'denied') code = 'artifact';
+    else if (facts.framed && facts.policy === false) code = 'asking';
+    else if (facts.browser === 'denied') code = 'site';
+    else if (facts.browser === 'granted') code = 'system';
+    return Object.assign(micError(code), { facts });
+  }
   const micError = (code) => Object.assign(new Error(MIC_ERRORS[code][0]), { code, title: MIC_ERRORS[code][0], help: MIC_ERRORS[code][1] });
 
   class Engine {
@@ -133,8 +157,9 @@
         stream = await navigator.mediaDevices.getUserMedia({ audio });
       } catch (e) {
         if (deviceId && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) return this.openMic('');
-        const code = { NotAllowedError: 'denied', SecurityError: 'denied', NotFoundError: 'missing', NotReadableError: 'busy', AbortError: 'busy' }[e.name];
-        throw micError(code || 'failed');
+        if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw await whyDenied(e);
+        const code = { NotFoundError: 'missing', NotReadableError: 'busy', AbortError: 'busy' }[e.name];
+        throw Object.assign(micError(code || 'failed'), { facts: { message: `${e.name}: ${e.message}` } });
       }
       try {
         const ctx = this.ctx;

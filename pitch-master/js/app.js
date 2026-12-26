@@ -54,9 +54,11 @@
   }
 
   function MicProblem({ error, onRetry, onClose }) {
-    const claudeBlock = embedded && error.code === 'denied';
+    const f = error.facts;
     return html`<${Dialog} title=${error.title} onClose=${onClose}>
-      <p>${claudeBlock ? 'If you just chose to allow it, the page reloads and you can press Start again. If nothing asked you, this Claude app can’t share its microphone: open the page in a desktop browser, or use the one-file version.' : error.help}</p>
+      <p>${error.help}</p>
+      ${error.code === 'asking' && html`<p>Seeing this again after a reload? Then this Claude window can’t share the microphone. Open the page’s link at claude.ai in Chrome, Edge or Safari.</p>`}
+      ${f && html`<p className="note">Details: ${'claude' in f ? `Claude ${f.claude || 'no answer'}, frame ${f.policy == null ? 'unknown' : f.policy ? 'allowed' : 'not allowed'}, browser ${f.browser || 'unknown'}, ` : ''}“${f.message}”</p>`}
       ${embedded && html`<p className="note">The one-file version is the same game. Host it on any HTTPS site, or run it on your own computer from a localhost server.</p>`}
       <div className="row"><${Btn} kind="main" onClick=${onRetry}>Try again<//><${StandaloneLink}/></div>
     <//>`;
@@ -353,9 +355,11 @@
       retry.current = () => withMic(then, dev);
       setErr(null); setWait(true);
       try {
-        await engine.unlock();
+        const ready = engine.unlock(); // not awaited yet: the mic request must stay inside the click
+        ready.catch(() => {});
         if (!engine.live) store.set({ micAsked: Date.now() }); // allowing the mic inside Claude reloads the page
         await engine.openMic(dev != null ? dev : store.data.settings.micId);
+        await ready;
         store.set({ micAsked: 0 });
         setWait(false);
         then();
